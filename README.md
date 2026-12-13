@@ -29,6 +29,14 @@ The compiler in [src/methodology.js](src/methodology.js) uses the worksheet's ac
 
 Approve durable creative preferences in Knowledge to make them eligible for future requests. Project-specific feedback stays with its project or candidate. In a script, select a passage and choose **Review selected text** to request a targeted edit. The review shows the original and editable replacement. Approving a replacement changes only that passage and saves a recoverable revision. Saving it as a separate record is also available if the creator wants to keep options open or the draft has changed.
 
+## Questionnaires and saved research
+
+**Questions** is available in discovery sessions, candidates and projects. Write or revise questions manually, or review a proposal generated from the active pillar methodology. Questions support text, Markdown, choices, numbers, scales, record links, repeatable entries and comparisons. Set a question to appear after an earlier answer or when a choice matches. Leave an answer undecided, mark it inapplicable or dismiss the question as the inquiry changes. Each response records the question revision and preserves earlier answers. Commissioned projects can use inherited questions and answers and save project-specific responses.
+
+**Research** stores searches with a provider, query and reason. Save a search manually, use a candidate’s research question as a query, or accept a search proposal. Run a saved search to retrieve and store metadata leads. Retries link existing records for duplicate results, while query history and provider failures remain visible. Discover lists open searches across workspaces. Commissioning a candidate carries its searches and leads into the project.
+
+Open **Coverage review** on a competitor record to document which material you reviewed, its premise, narrative, comedy and research approach. Record where your proposed investigation can add something and use the competition action to compare selected coverage records. A metadata result establishes a lead for review. The review records your assessment and the material it draws on.
+
 ## Production and research
 
 Add order and duration to script sections to use them as storyboard scenes and timeline entries. Link shots, editing cues and reference assets to those scenes. The timeline calculates estimated start and end times and shows planned gaps or overlaps. The filming view groups production records by camera setup. Export the planned shots as CSV for use alongside the video editor.

@@ -24,7 +24,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function setup(t, { missing = false, providerError = false, contextTokens, arxiv, youtubeAnalytics } = {}) {
+async function setup(t, { missing = false, providerError = false, contextTokens, arxiv, youtubeAnalytics, research, competitorSearch } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'faust-pixel-test-'));
   const bundled = new URL('../An idiot explains worksheet.md', import.meta.url);
   const original = await readFile(bundled, 'utf8').catch(error => {
@@ -43,7 +43,13 @@ async function setup(t, { missing = false, providerError = false, contextTokens,
     if (providerError) return res.writeHead(503).end();
     const discovery = payload.messages[0].content.includes('Operation: discover.');
     const selected = JSON.parse(payload.messages[1].content).selectedPassage;
-    const response = selected
+    const questionnaire = payload.messages[0].content.includes('Operation: questionnaire.');
+    const response = questionnaire
+      ? { summary: 'One question', suggestions: [{
+        title: 'How will you test it?', body: 'Pick a comparable method.', type: 'question',
+        question: { format: 'single', options: ['Together', 'Separately'], example: 'Match the conditions.' }
+      }] }
+      : selected
       ? { summary: 'A precise edit', suggestions: [{ title: 'Replace the selected words', body: 'warm color', type: 'script' }] }
       : discovery
       ? { summary: 'A catalogue', candidates: [{
@@ -61,7 +67,7 @@ async function setup(t, { missing = false, providerError = false, contextTokens,
   const providerURL = await listen(mock);
   const { server } = createApplication({
     dataPath: directory,
-    arxiv, youtubeAnalytics,
+    arxiv, youtubeAnalytics, research, competitorSearch,
     env: {
       FAUST_PIXEL_WORKSHEET: worksheet,
       OPENAI_BASE_URL: providerURL,
@@ -376,4 +382,84 @@ test('selected script revisions are opt-in, recoverable and blocked if the passa
   await req(`/api/records/${script.id}`, 'PATCH', { version: revisions[0].version, changes: { body: 'A green color appears.' } });
   await req(`/api/review/${later[0].records[0]}`, 'POST', { status: 'accepted', applyToScript: true }, 409);
   await req('/api/ai', 'POST', { ...input, artifactIds: [] }, 400);
+});
+
+test('saved searches preserve query provenance, deduplicate results and transfer to commissioned work', async t => {
+  const calls = [];
+  const app = await setup(t, {
+    research: async query => {
+      calls.push(query);
+      return [{
+        title: 'Perceived waiting time', body: 'Publication metadata', url: 'https://doi.org/10.0000/test',
+        source: { provider: 'Crossref', retrievedAt: '2026-12-14T12:00:00.000Z', access: 'Bibliographic metadata' }
+      }];
+    }
+  });
+  const { req, create } = app;
+  const session = await create('session', { pillars: [explainer] });
+  const candidate = await create('candidate', {
+    title: 'A shorter wait', premise: 'Compare two progress bars.', primaryPillar: explainer
+  }, session.id);
+  const queuePath = `/api/search-queue/${candidate.id}`;
+  const queued = await req(queuePath, 'POST', { query: 'perceived progress indicators', provider: 'crossref' }, 201);
+  const same = await req(queuePath, 'POST', { query: 'Perceived progress indicators', provider: 'crossref' }, 201);
+  assert.equal(same.id, queued.id);
+  assert.deepEqual(calls, []);
+  const runPath = `/api/search-task/${queued.id}/run`;
+  const first = await req(runPath, 'POST', { version: queued.version });
+  const second = await req(runPath, 'POST', { version: first.task.version });
+  assert.deepEqual(calls, ['perceived progress indicators', 'perceived progress indicators']);
+  assert.deepEqual(first.task.searchTask.resultIds, second.task.searchTask.resultIds);
+  const project = await req(`/api/commission/${candidate.id}`, 'POST', undefined, 201);
+  const workspace = await req(`/api/scope/${project.id}`);
+  assert.equal(workspace.artifacts.filter(item => item.type === 'source').length, 1);
+  const source = workspace.artifacts.find(item => item.id === first.task.searchTask.resultIds[0]);
+  assert.equal(source.status, 'metadata only');
+  assert.equal(source.relatedIds[0], queued.id);
+  assert.ok(workspace.artifacts.some(item => item.id === queued.id));
+  const original = await req(`/api/scope/${candidate.id}`);
+  assert.deepEqual(original.record.sourceIds, [source.id]);
+  const missing = await req(queuePath, 'POST', { query: 'similar videos', provider: 'youtube' }, 201);
+  await req(`/api/search-task/${missing.id}/run`, 'POST', { version: missing.version }, 503);
+  const state = (await req(`/api/scope/${candidate.id}`)).artifacts.find(item => item.id === missing.id);
+  assert.equal(state.searchTask.state, 'failed');
+  assert.deepEqual(state.searchTask.resultIds, []);
+});
+
+test('questionnaire keeps branch rules, versioned original answers and worksheet-backed proposals', async t => {
+  const { req, create, captures, original } = await setup(t);
+  const project = await create('project', { title: 'Questionnaire project', primaryPillar: explainer });
+  const parent = await create('artifact', {
+    type: 'question', title: 'Can it be demonstrated?', question: { format: 'single', options: ['Yes', 'Unsure'] }
+  }, project.id);
+  const child = await create('artifact', {
+    type: 'question', title: 'What can you measure?',
+    question: { format: 'markdown', branch: { questionId: parent.id, operator: 'matches', value: 'Yes' } }
+  }, project.id);
+  const path = `/api/questionnaire/${project.id}`;
+  const input = { questionId: child.id, questionVersion: child.version, state: 'answered', value: '  Time and **accuracy**.  ' };
+  await req(path, 'POST', input, 409);
+  await req(path, 'POST', { questionId: parent.id, questionVersion: parent.version, state: 'answered', value: 'Invalid' }, 400);
+  const answer = await req(path, 'POST', {
+    questionId: parent.id, questionVersion: parent.version, state: 'answered', value: 'Yes'
+  }, 201);
+  const first = await req(path, 'POST', input, 201);
+  assert.equal(first.response.value, input.value);
+  const revised = await req(path, 'POST', { ...input, value: 'Time only.', expectedVersion: first.version }, 201);
+  assert.equal(revised.id, first.id);
+  assert.equal((await req(`/api/records/${first.id}/history`))[1].data.response.value, input.value);
+  const plan = await req('/api/ai', 'POST', { scopeId: project.id, operation: 'questionnaire' });
+  const heading = indexWorksheet(original).find(section => section.id === '10').heading;
+  assert.ok(captures[0].messages[0].content.includes(heading));
+  assert.ok(captures[0].messages[1].content.includes('Time only.'));
+  const reviewed = await req(`/api/review/${plan[0].records[0]}`, 'POST', { status: 'accepted' });
+  const saved = (await req(`/api/scope/${project.id}`)).artifacts.find(item => item.id === reviewed.acceptedArtifactId);
+  assert.deepEqual(saved.question.options, ['Together', 'Separately']);
+  await req(`/api/records/${parent.id}`, 'PATCH', {
+    version: parent.version, changes: { question: { ...parent.question, branch: { questionId: child.id, operator: 'answered' } } }
+  }, 400);
+  await req(path, 'POST', {
+    questionId: parent.id, questionVersion: parent.version, expectedVersion: answer.version, state: 'dismissed'
+  }, 201);
+  await req(path, 'POST', { ...input, expectedVersion: revised.version }, 409);
 });

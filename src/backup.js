@@ -74,6 +74,11 @@ export function importBackup(store, input) {
     }
     for (const row of data.record_revisions) {
       const body = parse(schemas[records.get(row.record_id).kind], JSON.parse(row.data));
+      if (body.response && JSON.parse(revisions.get(`${body.response.questionId}:${body.response.questionVersion}`)?.data || '{}').type !== 'question') {
+        throw new Error('A questionnaire response is missing its original question revision');
+      }
+      if (body.question?.branch && !records.has(body.question.branch.questionId)) throw new Error('Missing branch question');
+      if (body.searchTask?.resultIds.some(id => !records.has(id))) throw new Error('Missing saved search result');
       if (body.media) {
         const asset = parse(mediaSchema, body.media);
         const bytes = blobs.get(asset.hash);

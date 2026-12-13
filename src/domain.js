@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  competitionReview, questionDefinition, questionDraft, questionnaireResponse, searchDraft, searchTask
+} from './inquiry-schema.js';
+import {
   analyticsSchema, assetDetailsSchema, evidenceSchema, mediaSchema, productionSchema, publicationSchema, sourceTextSchema
 } from './studio-schema.js';
 
@@ -33,7 +36,7 @@ export const artifactTypes = [
   'note', 'question', 'answer', 'premise', 'source', 'claim', 'experiment', 'observation',
   'dataset', 'competitor', 'relationship', 'reference', 'technique', 'comedy', 'beat',
   'script', 'cue', 'shot', 'asset', 'edit', 'title', 'thumbnail', 'publication',
-  'analytics', 'retrospective', 'decision', 'feedback'
+  'analytics', 'retrospective', 'decision', 'feedback', 'search-task'
 ];
 export const candidateStates = ['captured', 'researching', 'shortlisted', 'needs experiment',
   'needs clarification', 'postponed', 'rejected', 'archived'];
@@ -107,6 +110,8 @@ export const schemas = {
     media: mediaSchema.optional(), assetDetails: assetDetailsSchema.nullish(),
     production: productionSchema.nullish(), publication: publicationSchema.nullish(),
     analytics: analyticsSchema.nullish(), sourceText: sourceTextSchema.optional(),
+    question: questionDefinition.nullish(), response: questionnaireResponse.optional(),
+    searchTask: searchTask.optional(), competition: competitionReview.nullish(),
     evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),
@@ -118,14 +123,15 @@ export const schemas = {
   suggestion: z.object({
     title, body: paragraph, type: z.enum(artifactTypes), runId: identifier,
     targetId: identifier.optional(), status: z.enum(['proposed', 'accepted', 'rejected']).default('proposed'),
-    reason: prose.default(''), acceptedArtifactId: identifier.optional(), scriptPatch: scriptPatch.optional()
+    reason: prose.default(''), acceptedArtifactId: identifier.optional(), scriptPatch: scriptPatch.optional(),
+    question: questionDraft.optional(), search: searchDraft.optional()
   })
 };
 
 export const result = z.object({
   summary: paragraph, suggestions: z.array(z.object({
-    title, body: paragraph, type: z.enum(artifactTypes)
-  })).max(16).default([]),
+    title, body: paragraph, type: z.enum(artifactTypes), question: questionDraft.optional(), search: searchDraft.optional()
+  }).refine(item => item.type !== 'search-task' || item.search, 'A search suggestion needs a query and provider.')).max(16).default([]),
   uncertainties: shortList
 });
 export const discoveryResult = z.object({

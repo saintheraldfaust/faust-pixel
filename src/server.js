@@ -16,6 +16,8 @@ import {
 } from './domain.js';
 import { describeDocument, initializeMethodology, validateDocument } from './methodology.js';
 import { fetchArxivText, linkEvidence, saveSourceText } from './evidence.js';
+import { answerQuestion, assignQuestionBranch, executeSearch, queueSearch } from './inquiry.js';
+import { answerStates, branchOperators, questionTypes } from './inquiry-schema.js';
 import { library, reuseMedia, serveMedia, uploadMedia } from './media.js';
 import { modelProvider, searchCompetition, searchPublications } from './providers.js';
 import { Store } from './store.js';
@@ -30,6 +32,8 @@ const staticFiles = {
   '/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
   '/studio.js': ['studio.js', 'text/javascript; charset=utf-8'],
   '/context-records.js': ['../src/context-records.js', 'text/javascript; charset=utf-8'],
+  '/questionnaire.js': ['../src/questionnaire.js', 'text/javascript; charset=utf-8'],
+  '/inquiry.js': ['inquiry.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 const version = z.number().int().positive();
@@ -118,6 +122,10 @@ function createRecord(store, input) {
     delete body.media;
     delete body.sourceText;
     delete body.evidence;
+    delete body.response;
+    if (body.type === 'search-task') throw new AppError(400, 'Use the saved search action to add a search.');
+    delete body.searchTask;
+    if (body.type === 'question') assignQuestionBranch(store, scopeId, body.question?.branch);
     validateArtifactLinks(store, scopeId, body);
   }
   return store.transaction(() => store.create(kind, scopeId, body));
@@ -134,6 +142,10 @@ function patchRecord(store, id, body, restore = false) {
       throw new AppError(400, 'Use the commission action to link a candidate and project.');
     }
     if (record.kind === 'artifact') {
+      if (!restore && changes.type && changes.type !== record.type &&
+        (['question', 'search-task'].some(type => [changes.type, record.type].includes(type)) || record.response)) {
+        throw new AppError(400, 'Questionnaire and saved search record types are fixed.');
+      }
       if (restore) {
         changes.sourceText = input.changes.sourceText;
         changes.evidence = input.changes.evidence;
@@ -141,7 +153,10 @@ function patchRecord(store, id, body, restore = false) {
         delete changes.sourceText;
         delete changes.evidence;
         delete changes.media;
+        delete changes.response;
+        delete changes.searchTask;
       }
+      if (record.type === 'question') assignQuestionBranch(store, record.scopeId, changes.question?.branch, id);
       validateArtifactLinks(store, record.scopeId, parse(schemas.artifact, { ...record, ...changes }));
     }
     return store.update(id, changes, input.version);
@@ -171,11 +186,14 @@ function assertLocalOrigin(req) {
 
 export function createApplication({ dataPath, database = 'faust-pixel.sqlite', env = process.env,
   provider = modelProvider(env), research = searchPublications, arxiv = fetchArxivText,
-  youtubeAnalytics = fetchYouTubeAnalytics, sourceRoot = root } = {}) {
+  competitorSearch = searchCompetition, youtubeAnalytics = fetchYouTubeAnalytics, sourceRoot = root } = {}) {
   const directory = resolve(dataPath || env.FAUST_PIXEL_DATA || resolve(root, 'data'));
   if (database !== ':memory:') mkdirSync(directory, { recursive: true, mode: 0o700 });
   const store = new Store(database === ':memory:' ? database : resolve(directory, database));
   initializeMethodology(store, sourceRoot, env);
+  const activeSearches = new Set();
+  const search = ({ query, provider }, signal) => provider === 'youtube'
+    ? competitorSearch(query, { key: env.YOUTUBE_API_KEY, signal }) : research(query, { signal });
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -198,14 +216,43 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
       if (method === 'GET' && path === '/api/workspace') {
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
-          analyticsMetrics, evidenceRelations,
+          analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
-          projects: store.list('project'), candidates: store.list('candidate'), memory: store.list('memory')
+          projects: store.list('project'), candidates: store.list('candidate'), memory: store.list('memory'),
+          researchQueue: store.researchQueue()
         });
       }
       if (method === 'POST' && path === '/api/records') return json(res, createRecord(store, await readJson(req)), 201);
+      const inquiry = path.match(/^\/api\/(questionnaire|search-queue)\/([a-f0-9-]+)$/);
+      if (method === 'POST' && inquiry) {
+        const scope = store.get(parse(identifier, inquiry[2]));
+        if (!workspaceTypes.includes(scope.kind)) throw new AppError(400, 'Choose a project, candidate or session.');
+        const body = await readJson(req);
+        return json(res, inquiry[1] === 'questionnaire' ? answerQuestion(store, scope, body) :
+          store.transaction(() => queueSearch(store, scope, body)), 201);
+      }
+      const savedSearch = path.match(/^\/api\/search-task\/([a-f0-9-]+)\/(run|state)$/);
+      if (method === 'POST' && savedSearch) {
+        const task = store.get(parse(identifier, savedSearch[1]));
+        if (task.type !== 'search-task' || !task.searchTask) throw new AppError(404, 'Saved search not found.');
+        const body = parse(z.object({ version, state: z.enum(['queued', 'closed']).optional() }), await readJson(req));
+        if (task.version !== body.version) throw new AppError(409, 'This search has a newer revision.');
+        if (activeSearches.has(task.id)) throw new AppError(409, 'This search is already running.');
+        if (savedSearch[2] === 'state') {
+          if (!body.state) throw new AppError(400, 'Choose a search state.');
+          return json(res, store.transaction(() => store.update(task.id, {
+            searchTask: { ...task.searchTask, state: body.state }
+          }, body.version)));
+        }
+        activeSearches.add(task.id);
+        try {
+          return json(res, await executeSearch(store, task, search, cancel.signal));
+        } finally {
+          activeSearches.delete(task.id);
+        }
+      }
       if (method === 'GET' && path === '/api/media') return json(res, library(store));
       const media = path.match(/^\/api\/media\/([a-f0-9-]+)(\/file|\/reuse)?$/);
       if (media) {
@@ -319,10 +366,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         const { query, provider } = parse(z.object({
           query: title, provider: z.enum(['crossref', 'youtube']).default('crossref')
         }), await readJson(req));
-        if (provider === 'youtube') {
-          return json(res, await searchCompetition(query, { key: env.YOUTUBE_API_KEY, signal: cancel.signal }));
-        }
-        return json(res, await research(query, { signal: cancel.signal }));
+        return json(res, await search({ query, provider }, cancel.signal));
       }
       if (method === 'GET' && path === '/api/methodology') {
         return json(res, store.documents().map(({ content, ...meta }) => meta));

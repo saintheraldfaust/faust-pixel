@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { AppError, parse, schemas } from './domain.js';
+import { queueSearch } from './inquiry.js';
 
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const now = () => new Date().toISOString();
@@ -78,6 +79,13 @@ export class Store {
         .all(kind, scopeId).map(readRecord);
     }
     return this.db.prepare('SELECT * FROM records WHERE kind = ? ORDER BY created_at DESC').all(kind).map(readRecord);
+  }
+
+  researchQueue() {
+    return this.db.prepare(`
+      SELECT * FROM records WHERE kind = 'artifact' AND json_extract(data, '$.type') = 'search-task'
+      AND json_extract(data, '$.searchTask.state') != 'closed' ORDER BY updated_at DESC LIMIT 80
+    `).all().map(readRecord);
   }
 
   create(kind, scopeId, input) {
@@ -183,9 +191,12 @@ export class Store {
         accepted = this.update(script.id, {
           body: script.body.slice(0, patch.start) + replacement + script.body.slice(patch.end)
         }, script.version);
+      } else if (status === 'accepted' && suggestion.type === 'search-task' && suggestion.search) {
+        accepted = queueSearch(this, this.get(suggestion.scopeId), { ...suggestion.search, notes: body ?? suggestion.body });
       } else if (status === 'accepted') accepted = this.create('artifact', suggestion.scopeId, {
         title: suggestion.title, type: suggestion.type, body: body ?? suggestion.body,
-        relatedIds: [id], status: 'unverified'
+        relatedIds: [id], status: 'unverified',
+        ...(suggestion.type === 'question' && suggestion.question ? { question: suggestion.question } : {})
       });
       if (reason) this.create('artifact', suggestion.scopeId, {
         title: `${status === 'accepted' ? 'Accepted' : 'Rejected'}: ${suggestion.title}`.slice(0, 300),

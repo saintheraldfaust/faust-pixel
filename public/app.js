@@ -1,6 +1,10 @@
 import { e, label, badge, optionList, button, link, field, textarea, select, checkbox, excerpt } from './ui.js';
 import { contextRecordIds } from './context-records.js';
 import {
+  answerHistory, competitorChanges, competitorFields, discoverQueue, questionAnswer, questionDefinition,
+  questionnairePanel, searchQueuePanel
+} from './inquiry.js';
+import {
   analyticsPanel, evidencePanel, mediaRecord, orderScenes, productionStudio, reusableAssets,
   studioChanges, studioFields
 } from './studio.js';
@@ -76,6 +80,7 @@ function discover() {
     <section class="card"><h2>Saved sessions</h2>${sessions.length ? sessions.map(session =>
       `<div class="record"><a href="${scopeLink(session)}">${e(session.title)}</a><br><small>${e(session.discoveryMode)} · ${e(session.mode)}</small></div>`
     ).join('') : '<p class="muted">Your discovery sessions will appear here.</p>'}</section></div>
+    ${discoverQueue(state.workspace, scopeLink)}
     <section class="section" id="catalogue"><div class="toolbar"><h2>Idea catalogue</h2>
     <div class="row"><label>Find ideas <input id="catalogue-search" type="search" value="${e(state.filter)}"></label>
     ${button('compare', 'Compare selected')}</div></div><div id="comparison"></div>
@@ -109,9 +114,9 @@ function projects() {
 }
 
 const tabs = {
-  session: ['Ideas', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
-  candidate: ['Premise', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
-  project: ['Premise', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'AI runs']
+  session: ['Ideas', 'Questions', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
+  candidate: ['Premise', 'Questions', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
+  project: ['Premise', 'Questions', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'AI runs']
 };
 const tabTypes = {
   premise: ['premise', 'note', 'question', 'answer', 'decision', 'feedback'],
@@ -128,7 +133,7 @@ const tabTypes = {
   publication: ['publication', 'analytics', 'retrospective']
 };
 const defaultOps = {
-  ideas: 'discover', premise: 'premise', research: 'research', experiments: 'experiment',
+  ideas: 'discover', premise: 'premise', questions: 'questionnaire', research: 'research', experiments: 'experiment',
   relationships: 'relationships', feedback: 'chat', comedy: 'comedy', narrative: 'narrative',
   script: 'script', production: 'production', packaging: 'packaging', publication: 'publication'
 };
@@ -153,7 +158,8 @@ function scopePage(tabParam) {
     `<div class="workspace"><div class="stack">
       ${active === 'ideas' ? sessionSettings(record) + manualCandidate(record) + `<div class="grid">${candidates.map(candidateCard).join('')}</div>` : ''}
       ${active === 'premise' ? recordSettings(record) : ''}
-      ${active === 'research' ? researchSearch() : ''}
+      ${active === 'questions' ? questionnairePanel(state.scope, state.workspace) : ''}
+      ${active === 'research' ? searchQueuePanel(state.scope, state.workspace) + researchSearch() : ''}
       ${active === 'script' ? `<div class="row">${link(scopeLink(record, 'reading'), 'Reading view')}
         ${link(scopeLink(record, 'storyboard'), 'Storyboard')}${link(scopeLink(record, 'timeline'), 'Timeline')}
         ${button('export-script', 'Export Markdown')}</div>` : ''}
@@ -252,7 +258,7 @@ function artifact(item) {
   const history = state.histories.get(item.id);
   const script = item.type === 'script';
   const inherited = item.scopeId !== state.scope.record.id;
-  return `<details class="record" ${script ? 'open' : ''}>
+  return `<details class="record" data-record="${item.id}" ${script ? 'open' : ''}>
     <summary>${e(item.title)} <small>${e(label(item.type))}${inherited ? ' · from discovery' : ''}</small></summary>
     ${item.url && isExternal(item.url) ? `<a href="${e(item.url)}" target="_blank" rel="noopener noreferrer">${e(item.url)}</a>` : ''}
     ${item.source ? `<p><small>${e(item.source.provider)} · ${e(item.source.access)} · ${e(item.source.retrievedAt.slice(0, 10))}</small></p>` : ''}
@@ -262,6 +268,7 @@ function artifact(item) {
       ${textarea('body', script ? 'Script' : 'Content', item.body, script ? 'class="editor script" data-autosave' : '')}
       ${field('url', 'Source or file URL', item.url, 'type="url"')}
       ${studioFields(item, state.scope.artifacts)}
+      ${competitorFields(item)}
       ${select('status', 'Evidence status', optionList(['unverified', 'metadata only', 'accessed', 'established', 'conditional', 'contested', 'preliminary', 'speculative', 'philosophical', 'observed'], item.status))}
       ${['claim', 'relationship', 'answer', 'observation', 'dataset', 'cue', 'shot', 'asset'].includes(item.type) ?
         `<label class="field">Linked records<select multiple name="relatedIds" size="3">${state.scope.artifacts.filter(other => other.id !== item.id).map(other =>
@@ -281,6 +288,8 @@ function suggestion(item) {
   return `<details class="record"><summary>${e(item.title)} <small>${e(item.status)}</small></summary>
     ${item.status === 'proposed' ? `<form data-form="review" data-id="${item.id}">
       ${item.scriptPatch ? `<div class="script-original"><strong>Original passage</strong><p class="prose">${e(item.scriptPatch.original)}</p></div>` : ''}
+      ${item.search ? `<p><small>Search ${e(item.search.provider)} for ${e(item.search.query)}</small></p>` : ''}
+      ${item.question ? `<p><small>Answer format · ${e(item.question.format)}${item.question.options.length ? ` · ${e(item.question.options.join(' / '))}` : ''}</small></p>` : ''}
       ${textarea('body', item.scriptPatch ? 'Proposed replacement' : 'Proposed content', item.body)}
       ${field('reason', 'Reason or feedback')}
       <div class="row"><button name="status" value="accepted" class="primary">Accept as record</button>
@@ -295,13 +304,13 @@ function reading(records) {
 }
 
 function researchSearch() {
-  return `<section class="card"><h2>Find publications</h2>
+  return `<details class="card"><summary>Search without saving a task</summary>
     <form data-form="research-search">
     ${select('provider', 'Search provider', optionList([['crossref', 'Crossref publications'],
       ...(state.workspace.competitionSearch ? [['youtube', 'YouTube competing coverage']] : [])]))}
     ${field('query', 'Search terms shared with the provider', '', 'required maxlength="300"')}
     <div><button>Search</button></div></form>
-    <div id="research-results"></div></section>`;
+    <div id="research-results"></div></details>`;
 }
 
 function aiPanel(record, operation, artifacts) {
@@ -451,7 +460,8 @@ function artifactChanges(form) {
     ...values, url: values.url || null,
     relatedIds: form.elements.relatedIds ? data.getAll('relatedIds') : undefined,
     includeInAI: data.has('includeInAI'),
-    ...studioChanges(values, form.dataset.type)
+    ...studioChanges(values, form.dataset.type),
+    ...competitorChanges(values, form.dataset.type)
   };
 }
 
@@ -538,6 +548,23 @@ main.addEventListener('submit', async event => {
       }
       case 'new-artifact':
         await create('artifact', { ...values, url: values.url || undefined }, scope.id);
+        break;
+      case 'question-definition': {
+        const changes = { title: values.title, body: values.body, question: questionDefinition(values, data) };
+        if (form.dataset.id) await update(form.dataset.id, Number(form.dataset.version), changes);
+        else await create('artifact', { type: 'question', ...changes }, scope.id);
+        break;
+      }
+      case 'question-response':
+        await api(`/api/questionnaire/${scope.id}`, { method: 'POST', data: {
+          questionId: form.dataset.id, questionVersion: Number(form.dataset.questionVersion),
+          expectedVersion: form.dataset.version ? Number(form.dataset.version) : null,
+          state: values.state, value: questionAnswer(form.dataset.format, values, data),
+          notes: values.notes, includeInAI: data.has('includeInAI')
+        } });
+        break;
+      case 'queue-search':
+        await api(`/api/search-queue/${scope.id}`, { method: 'POST', data: values });
         break;
       case 'upload-media': {
         const file = data.get('file');
@@ -676,6 +703,48 @@ main.addEventListener('click', async event => {
       const details = target.closest('details');
       details.outerHTML = artifact(state.scope.artifacts.find(item => item.id === value));
       main.querySelector(`form[data-id="${value}"]`)?.closest('details')?.setAttribute('open', '');
+    } else if (action === 'answer-history') {
+      const rows = await api(`/api/records/${value}/history`);
+      const output = main.querySelector(`[data-answer-history="${value}"]`);
+      if (output) output.innerHTML = answerHistory(rows);
+    } else if (action === 'discuss-answer') {
+      const record = state.scope.artifacts.find(item => item.id === value);
+      const form = main.querySelector('[data-form="ai"]');
+      form.elements.operation.value = 'questionnaire';
+      form.elements.operation.dispatchEvent(new Event('change', { bubbles: true }));
+      form.querySelectorAll('[name="artifactIds"]').forEach(input => {
+        if ([record.id, record.response.questionId].includes(input.value)) input.checked = true;
+      });
+      form.elements.request.value = `Review the saved response to “${record.title}”. Flag consequential uncertainties and propose a follow-up only if it will help.`;
+      form.elements.request.focus();
+    } else if (action === 'prefill-search') {
+      const query = main.querySelector('form[data-form="queue-search"] [name="query"]');
+      query.value = value;
+      query.focus();
+    } else if (action === 'open-source-record') {
+      const panel = main.querySelector(`[data-record="${value}"]`);
+      if (panel) {
+        panel.open = true;
+        panel.querySelector('summary')?.focus();
+        panel.scrollIntoView({ block: 'start' });
+      }
+    } else if (action === 'search-state') {
+      const [id, version, state] = value.split('/');
+      await api(`/api/search-task/${id}/state`, { method: 'POST', data: { version: Number(version), state } });
+      await render();
+    } else if (action === 'run-saved-search') {
+      const [id, version] = value.split('/');
+      target.disabled = true;
+      try {
+        const result = await api(`/api/search-task/${id}/run`, { method: 'POST', data: { version: Number(version) } });
+        await render();
+        toast(`Saved ${result.count} metadata ${result.count === 1 ? 'lead' : 'leads'}.`);
+      } catch (error) {
+        await render();
+        throw error;
+      } finally {
+        target.disabled = false;
+      }
     } else if (action === 'review-selection') {
       const form = target.closest('form');
       const editor = form.elements.body;

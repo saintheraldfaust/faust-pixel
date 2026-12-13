@@ -1,9 +1,11 @@
+import { currentAnswers, visibleQuestion } from './questionnaire.js';
+
 const relevant = {
-  discover: ['premise', 'source', 'competitor', 'note', 'feedback'],
+  discover: ['premise', 'source', 'competitor', 'search-task', 'note', 'feedback', 'answer'],
   questionnaire: ['question', 'answer', 'premise', 'note', 'decision'],
   premise: ['premise', 'answer', 'source', 'claim', 'decision', 'feedback'],
-  research: ['claim', 'source', 'observation', 'experiment', 'competitor', 'dataset'],
-  competition: ['competitor', 'reference', 'premise', 'source'],
+  research: ['claim', 'source', 'observation', 'experiment', 'competitor', 'dataset', 'search-task'],
+  competition: ['competitor', 'reference', 'premise', 'source', 'search-task'],
   relationships: ['relationship', 'claim', 'source', 'premise'],
   experiment: ['experiment', 'claim', 'source', 'observation', 'dataset'],
   comedy: ['comedy', 'beat', 'script', 'observation', 'feedback'],
@@ -18,7 +20,16 @@ const relevant = {
 
 export function contextRecordIds(records, operation) {
   const types = new Set(relevant[operation]);
-  const available = records.filter(record => record.includeInAI);
+  const questions = new Map(records.filter(record => record.includeInAI && record.type === 'question')
+    .map(record => [record.id, record]));
+  const answers = new Map([...currentAnswers(records)].filter(([, record]) => record.includeInAI));
+  const available = records.filter(record => {
+    if (!record.includeInAI) return false;
+    if (record.type === 'question') return visibleQuestion(record, questions, answers);
+    if (!record.response) return true;
+    const parent = questions.get(record.response.questionId);
+    return Boolean(parent && answers.get(parent.id)?.id === record.id && visibleQuestion(parent, questions, answers));
+  });
   const ordered = available.toSorted((a, b) => Number(types.has(b.type)) - Number(types.has(a.type)) ||
     b.updatedAt.localeCompare(a.updatedAt));
   const byId = new Map(available.map(record => [record.id, record]));
@@ -26,6 +37,7 @@ export function contextRecordIds(records, operation) {
   for (const record of ordered) {
     if (chosen.size >= 24) break;
     chosen.add(record.id);
+    if (chosen.size < 24 && byId.has(record.response?.questionId)) chosen.add(record.response.questionId);
     for (const item of record.evidence || []) {
       if (chosen.size >= 24) break;
       if (byId.has(item.sourceId)) chosen.add(item.sourceId);
