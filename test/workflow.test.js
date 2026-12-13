@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { createApplication } from '../src/server.js';
 import { indexWorksheet, worksheetId } from '../src/methodology.js';
 import { sha256 } from '../src/store.js';
+import { fetchArxivText } from '../src/evidence.js';
+import { fetchYouTubeAnalytics } from '../src/analytics.js';
 
 const explainer = 'an-idiot-explains';
 const diary = 'creative-diaries';
@@ -22,7 +24,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function setup(t, { missing = false, providerError = false, contextTokens } = {}) {
+async function setup(t, { missing = false, providerError = false, contextTokens, arxiv, youtubeAnalytics } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'faust-pixel-test-'));
   const bundled = new URL('../An idiot explains worksheet.md', import.meta.url);
   const original = await readFile(bundled, 'utf8').catch(error => {
@@ -40,7 +42,10 @@ async function setup(t, { missing = false, providerError = false, contextTokens 
     captures.push(payload);
     if (providerError) return res.writeHead(503).end();
     const discovery = payload.messages[0].content.includes('Operation: discover.');
-    const response = discovery
+    const selected = JSON.parse(payload.messages[1].content).selectedPassage;
+    const response = selected
+      ? { summary: 'A precise edit', suggestions: [{ title: 'Replace the selected words', body: 'warm color', type: 'script' }] }
+      : discovery
       ? { summary: 'A catalogue', candidates: [{
         title: 'Which progress bar feels quicker?', premise: 'Compare identical waits.',
         sourceIds: sourceId.id ? [sourceId.id, 'a4f9a9c8-21d8-43aa-affe-b0e80cda8820'] : []
@@ -56,10 +61,12 @@ async function setup(t, { missing = false, providerError = false, contextTokens 
   const providerURL = await listen(mock);
   const { server } = createApplication({
     dataPath: directory,
+    arxiv, youtubeAnalytics,
     env: {
       FAUST_PIXEL_WORKSHEET: worksheet,
       OPENAI_BASE_URL: providerURL,
       OPENAI_MODEL: 'test-model',
+      ...(youtubeAnalytics ? { YOUTUBE_ANALYTICS_ACCESS_TOKEN: 'mock-readonly-test-token' } : {}),
       FAUST_PIXEL_CONTEXT_TOKENS: contextTokens
     }
   });
@@ -84,6 +91,133 @@ async function setup(t, { missing = false, providerError = false, contextTokens 
   const create = (kind, data, scopeId) => req('/api/records', 'POST', { kind, data, scopeId }, 201);
   return { req, create, original, captures, sourceId, worksheet, base };
 }
+
+test('media uploads, shared assets, byte ranges and backups preserve the same file', async t => {
+  const app = await setup(t);
+  const project = await app.create('project', { title: 'Storyboard', primaryPillar: diary });
+  const other = await app.create('project', { title: 'Second storyboard', primaryPillar: diary });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX0AAAAASUVORK5CYII=', 'base64');
+  const upload = await fetch(`${app.base}/api/media/${project.id}?name=test.png`, { method: 'POST', body: png });
+  assert.equal(upload.status, 201);
+  const asset = await upload.json();
+  assert.equal(asset.media.hash, sha256(png));
+  assert.equal(asset.includeInAI, false);
+  const denied = await fetch(`${app.base}/api/media/${project.id}?name=fake.png`, {
+    method: 'POST', body: '<script>alert(1)</script>'
+  });
+  assert.equal(denied.status, 415);
+  const scene = await app.create('artifact', { type: 'script', title: 'Scene 1', body: 'Action' }, project.id);
+  const shot = await app.create('artifact', { type: 'shot', title: 'Overhead close-up', production: {
+    sceneId: scene.id, assetId: asset.id, duration: 4
+  } }, project.id);
+  assert.equal(shot.production.sceneId, scene.id);
+  await app.req(`/api/records/${scene.id}`, 'PATCH', {
+    version: scene.version, changes: { production: { assetId: asset.id, order: 1, duration: 6 } }
+  });
+  await app.req('/api/records', 'POST', {
+    kind: 'artifact', scopeId: other.id, data: { type: 'shot', title: 'Unlinked', production: { sceneId: scene.id } }
+  }, 400);
+  const reuse = await app.req(`/api/media/${other.id}/reuse`, 'POST', { assetId: asset.id }, 201);
+  assert.equal(reuse.media.hash, asset.media.hash);
+  assert.equal((await app.req(`/api/media/${other.id}/reuse`, 'POST', { assetId: asset.id }, 201)).id, reuse.id);
+  const partial = await fetch(`${app.base}/api/media/${reuse.id}/file`, { headers: { Range: 'bytes=0-7' } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), `bytes 0-7/${png.length}`);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), png.subarray(0, 8));
+  const backup = await app.req('/api/backup');
+  assert.equal(backup.media.length, 1);
+  const sqlite = await fetch(`${app.base}/api/backup.sqlite`);
+  assert.equal(Buffer.from(await sqlite.arrayBuffer()).subarray(0, 16).toString(), 'SQLite format 3\u0000');
+  const restored = await setup(t);
+  const corrupt = structuredClone(backup);
+  corrupt.media[0].bytes = 'aGVsbG8=';
+  await restored.req('/api/backup', 'POST', corrupt, 400);
+  await restored.req('/api/backup', 'POST', backup);
+  const download = await fetch(`${restored.base}/api/media/${asset.id}/file`);
+  assert.equal(download.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+});
+
+test('analytics import validates windows and uses versioned updates for repeated reports', async t => {
+  const { create, req } = await setup(t);
+  const project = await create('project', { title: 'Publications', primaryPillar: diary });
+  const publication = await create('artifact', {
+    type: 'publication', title: 'First video', publication: { platform: 'YouTube', publishedAt: '2026-12-01' }
+  }, project.id);
+  const endpoint = `/api/analytics/${project.id}`;
+  const input = {
+    publicationId: publication.id, collectedAt: '2026-12-12',
+    csv: 'Date,Views,Average view duration,Impressions click-through rate (%)\n2026-12-01,300,1:30,12.5%\nTotal,300,1:30,12.5%'
+  };
+  assert.deepEqual(await req(endpoint, 'POST', input), { created: 1, updated: 0, unchanged: 0, ignored: 1 });
+  assert.equal((await req(endpoint, 'POST', input)).unchanged, 1);
+  assert.equal((await req(endpoint, 'POST', { ...input, csv: input.csv.replace('300', '301') })).updated, 1);
+  await req(endpoint, 'POST', { ...input, collectedAt: '2026-11-01' }, 400);
+  const projectData = await req(`/api/scope/${project.id}`);
+  const snapshot = projectData.artifacts.find(item => item.type === 'analytics');
+  assert.deepEqual(snapshot.analytics.metrics, { views: 301, avgViewDuration: 90, ctr: 12.5 });
+  assert.equal(snapshot.version, 2);
+  assert.equal(snapshot.analytics.start, '2026-12-01');
+});
+
+test('YouTube report retrieval keeps the actual returned days and maps units without exposing credentials', async t => {
+  const { create, req } = await setup(t, { youtubeAnalytics: (publication, window, options) =>
+    fetchYouTubeAnalytics(publication, window, { ...options, fetcher: async (url, request) => {
+      assert.equal(url.origin, 'https://youtubeanalytics.googleapis.com');
+      assert.equal(url.searchParams.get('filters'), 'video==nV-3DZoAcsE');
+      assert.equal(url.searchParams.get('dimensions'), 'day');
+      assert.equal(request.headers.Authorization, 'Bearer mock-readonly-test-token');
+      return Response.json({
+        columnHeaders: ['day', 'views', 'estimatedMinutesWatched', 'averageViewDuration'].map(name => ({ name })),
+        rows: [['2026-12-01', 40, 120, 75]]
+      });
+    } }) });
+  const project = await create('project', { title: 'YouTube coverage', primaryPillar: diary });
+  const publication = await create('artifact', {
+    type: 'publication', title: 'Published essay', url: 'https://youtu.be/nV-3DZoAcsE'
+  }, project.id);
+  const imported = await req(`/api/analytics/${project.id}/youtube`, 'POST', {
+    publicationId: publication.id, start: '2026-12-01', end: '2026-12-05', collectedAt: '2026-12-12'
+  });
+  assert.equal(imported.reportedDays, 1);
+  const snapshots = (await req(`/api/scope/${project.id}`)).artifacts.filter(item => item.type === 'analytics');
+  assert.equal(snapshots[0].analytics.end, '2026-12-01');
+  assert.equal(snapshots[0].analytics.metrics.watchHours, 2);
+  assert.equal(snapshots[0].analytics.origin, 'youtube');
+  assert.ok(!JSON.stringify(await req('/api/backup')).includes('mock-readonly-test-token'));
+});
+
+test('an exact passage stays tied to its source revision and private passages stay out of AI requests', async t => {
+  const quote = 'The study reported a shorter perceived wait in the comparison condition.';
+  const rawText = `The comparison used two approaches. ${quote} The sample came from a single setting.`;
+  const { create, req, captures } = await setup(t, {
+    arxiv: (id, options) => fetchArxivText(id, { ...options, fetcher: async url => {
+      assert.equal(url, 'https://arxiv.org/html/2601.01234v2');
+      return new Response(`<main><article><h1>Comparison test</h1><p>${rawText}</p></article></main>`,
+        { headers: { 'Content-Type': 'text/html' } });
+    } })
+  });
+  const project = await create('project', { title: 'Research evidence', primaryPillar: explainer });
+  const source = await create('artifact', { type: 'source', title: 'Archived comparison' }, project.id);
+  const claim = await create('artifact', { type: 'claim', title: 'Possible difference in perception' }, project.id);
+  const capture = await req(`/api/sources/${source.id}/arxiv`, 'POST', { version: source.version, paper: '2601.01234v2' });
+  assert.equal(capture.status, 'accessed');
+  const link = { version: claim.version, sourceId: source.id, sourceVersion: capture.version, relation: 'qualifies', quote };
+  await req(`/api/evidence/${claim.id}`, 'POST', { ...link, quote: 'This passage is missing.' }, 422);
+  const linked = await req(`/api/evidence/${claim.id}`, 'POST', link);
+  assert.equal(linked.evidence[0].sourceVersion, 2);
+  const changed = await req(`/api/sources/${source.id}`, 'PUT', {
+    version: capture.version, text: 'The creator saved an updated version.'
+  });
+  const original = await req(`/api/sources/${source.id}?version=2`);
+  assert.ok(original.text.includes(quote));
+  await req('/api/ai', 'POST', { scopeId: project.id, operation: 'research' });
+  assert.ok(captures[0].messages[1].content.includes(quote));
+  assert.ok(!captures[0].messages[1].content.includes(rawText));
+  await req(`/api/records/${source.id}`, 'PATCH', { version: changed.version, changes: { includeInAI: false } });
+  await req('/api/ai', 'POST', { scopeId: project.id, operation: 'research' });
+  assert.ok(!captures[1].messages[1].content.includes(quote));
+});
 
 test('discovery and existing-project research send authentic worksheet sections and approved memory to the model', async t => {
   const { req, create, original, captures, sourceId, worksheet } = await setup(t);
@@ -219,4 +353,27 @@ test('provider failures leave workspace data editable and preserve the failure i
   const workspace = await req(`/api/scope/${project.id}`);
   assert.equal(workspace.runs[0].status, 'failed');
   assert.equal(workspace.artifacts[0].id, script.id);
+});
+
+test('selected script revisions are opt-in, recoverable and blocked if the passage changed', async t => {
+  const { req, create, captures } = await setup(t);
+  const project = await create('project', { title: 'Selective editing', primaryPillar: diary });
+  const script = await create('artifact', { type: 'script', title: 'Opening', body: 'A cool color appears.' }, project.id);
+  const input = {
+    scopeId: project.id, operation: 'script', artifactIds: [script.id],
+    selection: { artifactId: script.id, start: 2, end: 12, version: script.version }
+  };
+  const run = await req('/api/ai', 'POST', input);
+  const suggestionId = run[0].records[0];
+  assert.equal(JSON.parse(captures[0].messages[1].content).selectedPassage, 'cool color');
+  assert.equal((await req(`/api/scope/${project.id}`)).artifacts.find(item => item.id === script.id).body, script.body);
+  await req(`/api/review/${suggestionId}`, 'POST', { status: 'accepted', applyToScript: true, body: 'golden color' });
+  const revisions = await req(`/api/records/${script.id}/history`);
+  assert.equal(revisions[0].data.body, 'A golden color appears.');
+  assert.equal(revisions[1].data.body, 'A cool color appears.');
+  const selection = { ...input.selection, version: revisions[0].version, end: 14 };
+  const later = await req('/api/ai', 'POST', { ...input, selection });
+  await req(`/api/records/${script.id}`, 'PATCH', { version: revisions[0].version, changes: { body: 'A green color appears.' } });
+  await req(`/api/review/${later[0].records[0]}`, 'POST', { status: 'accepted', applyToScript: true }, 409);
+  await req('/api/ai', 'POST', { ...input, artifactIds: [] }, 400);
 });

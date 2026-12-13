@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import {
+  analyticsSchema, assetDetailsSchema, evidenceSchema, mediaSchema, productionSchema, publicationSchema, sourceTextSchema
+} from './studio-schema.js';
 
 export const pillars = {
   'an-idiot-explains': 'An Idiot Explains',
@@ -38,6 +41,16 @@ export const stages = ['Conception', 'Research', 'Comedy', 'Narrative', 'Script'
   'Production', 'Packaging', 'Publication', 'Retrospective'];
 const modes = ['Quick', 'Standard', 'Deep'];
 export const identifier = z.uuid();
+const scriptSelection = z.object({
+  artifactId: identifier, version: z.number().int().positive(),
+  start: z.number().int().nonnegative(), end: z.number().int().positive()
+}).refine(selection => selection.end > selection.start && selection.end - selection.start <= 12_000,
+  'Choose a script selection between 1 and 12,000 characters.');
+const scriptPatch = z.object({
+  artifactId: identifier, version: z.number().int().positive(),
+  start: z.number().int().nonnegative(), end: z.number().int().positive(),
+  original: z.string().min(1).max(12_000)
+});
 export const pillar = z.enum(Object.keys(pillars));
 export const title = z.string().trim().min(1).max(300);
 export const prose = z.string().max(160_000);
@@ -91,6 +104,10 @@ export const schemas = {
     status: z.enum(evidenceStates).default('unverified'),
     relatedIds: z.array(identifier).max(30).default([]),
     includeInAI: z.boolean().default(true),
+    media: mediaSchema.optional(), assetDetails: assetDetailsSchema.nullish(),
+    production: productionSchema.nullish(), publication: publicationSchema.nullish(),
+    analytics: analyticsSchema.nullish(), sourceText: sourceTextSchema.optional(),
+    evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),
   memory: z.object({
@@ -101,7 +118,7 @@ export const schemas = {
   suggestion: z.object({
     title, body: paragraph, type: z.enum(artifactTypes), runId: identifier,
     targetId: identifier.optional(), status: z.enum(['proposed', 'accepted', 'rejected']).default('proposed'),
-    reason: optional, acceptedArtifactId: identifier.optional()
+    reason: prose.default(''), acceptedArtifactId: identifier.optional(), scriptPatch: scriptPatch.optional()
   })
 };
 
@@ -116,7 +133,7 @@ export const discoveryResult = z.object({
 });
 export const runRequest = z.object({
   scopeId: identifier, operation: z.enum(Object.keys(operations)), request: prose.default(''),
-  artifactIds: z.array(identifier).max(30).optional()
+  artifactIds: z.array(identifier).max(30).optional(), selection: scriptSelection.optional()
 });
 export const recordInput = z.object({
   kind: z.enum(['session', 'project', 'candidate', 'artifact', 'memory']),

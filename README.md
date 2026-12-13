@@ -17,7 +17,7 @@ Open [the local workspace](http://127.0.0.1:3000). The server binds to loopback.
 
 Copy `.env.example` to `.env` to configure providers. Set `OPENAI_MODEL` and `OPENAI_API_KEY` for OpenAI, or use `OPENAI_BASE_URL` for a Chat Completions-compatible endpoint with JSON response mode. Set `FAUST_PIXEL_CONTEXT_TOKENS` to your model's context size and `FAUST_PIXEL_STREAM=true` if your provider supports streamed JSON completions. The app gathers and validates the entire response before saving proposals. Search works separately through Crossref or through YouTube when `YOUTUBE_API_KEY` is set. Both return metadata leads for review. [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat), [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), [YouTube search API](https://developers.google.com/youtube/v3/docs/search/list).
 
-Manual capture, writing, revision recovery, project development and export are available without a model. An AI action sends the selected workspace records, methodology and approved creative memory to the configured provider. Exclude individual records or disable AI context for a project from its settings. Search requests send the text you enter to the selected research provider.
+Manual capture, writing, revision recovery, project development and export are available without a model. An AI action sends selected workspace records, methodology and approved creative memory to the configured provider. The action preselects recent records relevant to its task. Exclude individual records or disable AI context for a project from its settings. Search requests send the text you enter to the selected research provider.
 
 ## Editorial knowledge
 
@@ -27,13 +27,27 @@ Set `FAUST_PIXEL_PROTOCOL` to use a local copy of the v1.1 supplementary protoco
 
 The compiler in [src/methodology.js](src/methodology.js) uses the worksheet's actual sections. Discovery and screening use observation-first methods, curiosity structures and editorial evaluation. Research and experiments use the source, claim and experimental procedures. Comedy, narrative, production and packaging apply their own routes. Deep discovery and research send the full worksheet. Secondary pillars use operation-specific sections. For an open session with several pillars, each pillar receives a separate model request. AI run history records document hashes, section IDs and record IDs.
 
-Approve durable creative preferences in Knowledge to make them eligible for future requests. Project-specific feedback stays with its project or candidate. AI proposals require review before acceptance and accepted script suggestions create separate records that the creator can incorporate into the draft.
+Approve durable creative preferences in Knowledge to make them eligible for future requests. Project-specific feedback stays with its project or candidate. In a script, select a passage and choose **Review selected text** to request a targeted edit. The review shows the original and editable replacement. Approving a replacement changes only that passage and saves a recoverable revision. Saving it as a separate record is also available if the creator wants to keep options open or the draft has changed.
 
-## Scope of the initial release
+## Production and research
 
-The app includes saved discovery sessions, searchable candidates, comparison, branching and merging, commission-to-project, adjustable question prompts, evidence and claim records, experiments, creative suggestions, script autosave and revision recovery, reading and printing, production and publication records, Markdown and CSV exports, and validated JSON backups. A backup includes all revisions and may contain unpublished work. Restore it into an empty workspace.
+Add order and duration to script sections to use them as storyboard scenes and timeline entries. Link shots, editing cues and reference assets to those scenes. The timeline calculates estimated start and end times and shows planned gaps or overlaps. The filming view groups production records by camera setup. Export the planned shots as CSV for use alongside the video editor.
 
-The production, reference, packaging and analytics areas currently use editable records and contextual AI actions. Dedicated storyboard and timeline editors, local media uploads, automatic analytics ingestion, and automatic full-text research and competition verification are pending. The app supports one local user. GitHub repository visibility does not expose an installed application's data.
+The media library stores images, common video and audio formats, and VTT and SRT subtitle files up to 24 MiB each. Use a local file location or URL reference for larger originals. Reusing an uploaded asset links another project to the same stored file. Track source credit, licence and permission on each asset record. Uploaded assets are excluded from model context by default. Included assets contribute editorial metadata, while file contents and local paths stay in the workspace.
+
+In Research, save creator-provided source text or retrieve the HTML version of an arXiv paper. Add a claim and link an exact quote to its source. The link stays anchored to the original source revision and includes the creator's assessment of how it bears on the claim. The model can receive selected claim passages with their sources. Full article text stays in local storage. Fetching full text depends on an available arXiv HTML version. [arXiv HTML Papers](https://info.arxiv.org/about/reports/2023_arXiv_annual_report.pdf#page=28)
+
+## Publication and analytics
+
+Add a publication record for each published video or derivative. Enter metrics directly or import a CSV in **Publication**. The in-app template uses `start_date`, `end_date`, `collected_at`, optional `segment`, and metric columns. The importer also accepts dated rows using a `Date` header and supported YouTube metric headings. A separately entered date range applies to undated rows. Rows marked `Total` in the `Date` column are skipped to avoid double counting daily rows. Reimporting for the same publication, reporting window, collection date and segment revises changed metrics and leaves identical snapshots alone.
+
+For on-demand YouTube Analytics retrieval, set `YOUTUBE_ANALYTICS_ACCESS_TOKEN` to a read-only OAuth access token with YouTube and YouTube Analytics read access. Save the YouTube video URL on its publication, then choose **Retrieve YouTube Analytics**. The app stores the actual days returned and records the reported metrics as observations. Refresh the local token when it expires. [YouTube Analytics report authorization](https://developers.google.com/youtube/analytics/reference/reports/query)
+
+## Workspace backup
+
+Knowledge exports a JSON backup with records, revisions, methodology and media, up to 128 MiB. Restore the JSON in an empty workspace. Use **Download SQLite snapshot** for larger workspaces. To open a SQLite snapshot, place it in a new directory as `faust-pixel.sqlite` and start the app with `FAUST_PIXEL_DATA` set to that directory. Backups can contain unpublished scripts and media.
+
+Faust Pixel supports one local user. GitHub repository visibility applies to the application source. Fully automatic article and competitor verification, scheduled analytics sync, and direct video editing are outside the current workflow.
 
 ## Verify
 

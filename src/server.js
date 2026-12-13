@@ -1,8 +1,13 @@
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { backup as sqliteBackup } from 'node:sqlite';
+import { pipeline } from 'node:stream/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { fetchYouTubeAnalytics, importAnalytics, saveAnalytics } from './analytics.js';
 import { exportBackup, importBackup } from './backup.js';
 import { preview, runCreative } from './creative.js';
 import {
@@ -10,13 +15,21 @@ import {
   recordInput, runRequest, schemas, stages, title
 } from './domain.js';
 import { describeDocument, initializeMethodology, validateDocument } from './methodology.js';
+import { fetchArxivText, linkEvidence, saveSourceText } from './evidence.js';
+import { library, reuseMedia, serveMedia, uploadMedia } from './media.js';
 import { modelProvider, searchCompetition, searchPublications } from './providers.js';
 import { Store } from './store.js';
+import {
+  analyticsMetrics, analyticsSchema, backupLimit, evidenceRelations, sourceTextLimit, uploadLimit
+} from './studio-schema.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
+  '/studio.js': ['studio.js', 'text/javascript; charset=utf-8'],
+  '/context-records.js': ['../src/context-records.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 const version = z.number().int().positive();
@@ -28,26 +41,58 @@ function json(res, value, status = 200) {
   res.end(JSON.stringify(value));
 }
 
-async function readJson(req, limit = 2_000_000) {
-  if (!req.headers['content-type']?.endsWith('json') &&
-    !req.headers['content-type']?.startsWith('application/json;')) {
-    throw new AppError(415, 'Send an application/json request.');
+async function downloadDatabase(store, res) {
+  const directory = await mkdtemp(resolve(tmpdir(), 'faust-pixel-backup-'));
+  const file = resolve(directory, 'faust-pixel.sqlite');
+  try {
+    await sqliteBackup(store.db, file);
+    const { size } = await stat(file);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.sqlite3',
+      'Content-Length': size,
+      'Content-Disposition': 'attachment; filename="faust-pixel.sqlite"'
+    });
+    await pipeline(createReadStream(file), res);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
+}
+
+async function readBytes(req, limit) {
   const chunks = [];
   let size = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
     if (size > limit) throw new AppError(413, 'This request exceeds the size limit.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req, limit = 2_000_000) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+    throw new AppError(415, 'Send an application/json request.');
+  }
+  const bytes = await readBytes(req, limit);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new AppError(400, 'Invalid JSON request.');
   }
 }
 
 const workspaceTypes = ['session', 'candidate', 'project'];
+
+function validateArtifactLinks(store, scopeId, artifact) {
+  const { production, publication, analytics } = artifact;
+  if (!production && !publication && !analytics) return;
+  const refs = store.artifacts(store.get(scopeId));
+  const has = (id, type) => refs.some(record => record.id === id && record.type === type);
+  if (production?.sceneId && !has(production.sceneId, 'script')) throw new AppError(400, 'Choose a script scene from this workspace.');
+  if (production?.assetId && !has(production.assetId, 'asset')) throw new AppError(400, 'Choose an asset from this workspace.');
+  if (publication?.thumbnailId && !has(publication.thumbnailId, 'asset')) throw new AppError(400, 'Choose a thumbnail asset from this workspace.');
+  if (analytics && !has(analytics.publicationId, 'publication')) throw new AppError(400, 'Choose a publication from this workspace.');
+}
 
 function createRecord(store, input) {
   const { kind, scopeId, data } = parse(recordInput, input);
@@ -69,10 +114,16 @@ function createRecord(store, input) {
     delete body.derivedFromIds;
     if (body.status === 'commissioned') throw new AppError(400, 'Commission a saved candidate through its project action.');
   }
+  if (kind === 'artifact') {
+    delete body.media;
+    delete body.sourceText;
+    delete body.evidence;
+    validateArtifactLinks(store, scopeId, body);
+  }
   return store.transaction(() => store.create(kind, scopeId, body));
 }
 
-function patchRecord(store, id, body) {
+function patchRecord(store, id, body, restore = false) {
   const input = parse(z.object({ version, changes: draftPatch }), body);
   return store.transaction(() => {
     const record = store.get(id);
@@ -82,6 +133,17 @@ function patchRecord(store, id, body) {
       (!record.projectId && changes.status === 'commissioned'))) {
       throw new AppError(400, 'Use the commission action to link a candidate and project.');
     }
+    if (record.kind === 'artifact') {
+      if (restore) {
+        changes.sourceText = input.changes.sourceText;
+        changes.evidence = input.changes.evidence;
+      } else {
+        delete changes.sourceText;
+        delete changes.evidence;
+        delete changes.media;
+      }
+      validateArtifactLinks(store, record.scopeId, parse(schemas.artifact, { ...record, ...changes }));
+    }
     return store.update(id, changes, input.version);
   });
 }
@@ -90,7 +152,9 @@ function scopeData(store, id) {
   const record = store.get(id);
   if (!workspaceTypes.includes(record.kind)) throw new AppError(400, 'This record is not a workspace.');
   return {
-    record, artifacts: store.artifacts(record), candidates: record.kind === 'session' ? store.list('candidate', id) : [],
+    record, artifacts: store.artifacts(record).map(({ sourceText, ...artifact }) => ({
+      ...artifact, textAccess: sourceText ? { provenance: sourceText.provenance, url: sourceText.url, retrievedAt: sourceText.retrievedAt } : null
+    })), candidates: record.kind === 'session' ? store.list('candidate', id) : [],
     suggestions: store.list('suggestion', id), runs: store.runs(id), sourceRun: store.sourceRun(record)
   };
 }
@@ -106,7 +170,8 @@ function assertLocalOrigin(req) {
 }
 
 export function createApplication({ dataPath, database = 'faust-pixel.sqlite', env = process.env,
-  provider = modelProvider(env), research = searchPublications, sourceRoot = root } = {}) {
+  provider = modelProvider(env), research = searchPublications, arxiv = fetchArxivText,
+  youtubeAnalytics = fetchYouTubeAnalytics, sourceRoot = root } = {}) {
   const directory = resolve(dataPath || env.FAUST_PIXEL_DATA || resolve(root, 'data'));
   if (database !== ':memory:') mkdirSync(directory, { recursive: true, mode: 0o700 });
   const store = new Store(database === ':memory:' ? database : resolve(directory, database));
@@ -123,7 +188,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
     });
     try {
       assertLocalOrigin(req);
-      const { pathname: path } = new URL(req.url, 'http://localhost');
+      const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
       const method = req.method;
       if (method === 'GET' && Object.hasOwn(staticFiles, path)) {
         const [file, type] = staticFiles[path];
@@ -133,12 +198,89 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
       if (method === 'GET' && path === '/api/workspace') {
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
+          analyticsMetrics, evidenceRelations,
+          youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
           projects: store.list('project'), candidates: store.list('candidate'), memory: store.list('memory')
         });
       }
       if (method === 'POST' && path === '/api/records') return json(res, createRecord(store, await readJson(req)), 201);
+      if (method === 'GET' && path === '/api/media') return json(res, library(store));
+      const media = path.match(/^\/api\/media\/([a-f0-9-]+)(\/file|\/reuse)?$/);
+      if (media) {
+        const id = parse(identifier, media[1]);
+        if (['GET', 'HEAD'].includes(method) && media[2] === '/file') return serveMedia(store, id, req, res);
+        if (method === 'POST' && media[2] === '/reuse') {
+          const { assetId } = parse(z.object({ assetId: identifier }), await readJson(req));
+          return json(res, reuseMedia(store, id, assetId), 201);
+        }
+        if (method === 'POST' && !media[2]) {
+          return json(res, uploadMedia(store, id, searchParams.get('name'), await readBytes(req, uploadLimit)), 201);
+        }
+      }
+      const analytics = path.match(/^\/api\/analytics\/([a-f0-9-]+)(\/youtube)?$/);
+      if (method === 'POST' && analytics) {
+        const project = store.get(parse(identifier, analytics[1]));
+        const input = await readJson(req, 4_000_000);
+        if (analytics[2]) {
+          const report = parse(z.object({
+            publicationId: identifier, start: z.iso.date(), end: z.iso.date(), collectedAt: z.iso.date()
+          }), input);
+          const publication = store.get(report.publicationId);
+          if (project.kind !== 'project' || publication.type !== 'publication' || publication.scopeId !== project.id) {
+            throw new AppError(400, 'Choose a publication from this project.');
+          }
+          const rows = await youtubeAnalytics(publication, report, {
+            token: env.YOUTUBE_ANALYTICS_ACCESS_TOKEN, signal: cancel.signal
+          });
+          const result = rows.length ? saveAnalytics(store, project, rows) : { created: 0, updated: 0, unchanged: 0 };
+          return json(res, { ...result, reportedDays: rows.length });
+        }
+        if (input?.snapshot) return json(res, saveAnalytics(store, project, [parse(analyticsSchema, {
+          ...input.snapshot, origin: 'manual'
+        })]));
+        const { csv, ...options } = parse(z.object({
+          publicationId: identifier, csv: z.string().min(1).max(1_200_000),
+          collectedAt: z.iso.date(), start: z.iso.date().optional(), end: z.iso.date().optional()
+        }), input);
+        return json(res, importAnalytics(store, project, csv, options));
+      }
+      const source = path.match(/^\/api\/sources\/([a-f0-9-]+)(\/arxiv)?$/);
+      if (source) {
+        const id = parse(identifier, source[1]);
+        const record = store.get(id);
+        if (record.type !== 'source') throw new AppError(400, 'Choose a research source.');
+        if (method === 'GET' && !source[2]) {
+          const savedVersion = searchParams.get('version');
+          const row = savedVersion ? store.revision(id, parse(version, Number(savedVersion))) : record;
+          return json(res, row.sourceText ?? null);
+        }
+        if (method === 'PUT' && !source[2]) {
+          const { version: expected, text } = parse(z.object({
+            version, text: z.string().trim().min(1).max(sourceTextLimit)
+          }), await readJson(req, 4_000_000));
+          return json(res, saveSourceText(store, id, {
+            text, url: record.url || undefined, provenance: 'creator-provided', retrievedAt: new Date().toISOString()
+          }, expected));
+        }
+        if (method === 'POST' && source[2] === '/arxiv') {
+          const input = parse(z.object({ version, paper: title }), await readJson(req));
+          if (input.version !== record.version) throw new AppError(409, 'This source has a newer revision.');
+          const text = await arxiv(input.paper, { signal: cancel.signal });
+          return json(res, saveSourceText(store, id, text, input.version));
+        }
+      }
+      const claim = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
+      if (claim && method === 'POST') return json(res, linkEvidence(store, parse(identifier, claim[1]), await readJson(req)));
+      if (claim && method === 'DELETE') {
+        const { version: expected, index } = parse(z.object({ version, index: z.number().int().nonnegative() }), await readJson(req));
+        const record = store.get(parse(identifier, claim[1]));
+        if (record.type !== 'claim' || !record.evidence?.[index]) throw new AppError(404, 'Evidence link not found.');
+        return json(res, store.transaction(() => store.update(record.id, {
+          evidence: record.evidence.filter((_, position) => position !== index)
+        }, expected)));
+      }
       if (method === 'POST' && path === '/api/candidates/derive') {
         const { ids, ...body } = parse(z.object({
           ids: z.array(identifier).min(1).max(4).refine(items => new Set(items).size === items.length),
@@ -157,12 +299,13 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
           const body = parse(z.object({ version, revision: version }), await readJson(req));
           const row = store.history(id).find(row => row.version === body.revision);
           if (!row) throw new AppError(404, 'Record revision not found.');
-          return json(res, patchRecord(store, id, { version: body.version, changes: row.data }));
+          return json(res, patchRecord(store, id, { version: body.version, changes: row.data }, true));
         }
         if (method === 'POST' && resource === 'commission') return json(res, store.commission(id), 201);
         if (method === 'POST' && resource === 'review') {
           const body = parse(z.object({
-            status: z.enum(['accepted', 'rejected']), body: prose.optional(), reason: prose.optional()
+            status: z.enum(['accepted', 'rejected']), body: prose.optional(), reason: prose.optional(),
+            applyToScript: z.boolean().optional()
           }), await readJson(req));
           return json(res, store.decide(id, body));
         }
@@ -205,10 +348,16 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         }
       }
       if (method === 'GET' && path === '/api/backup') {
+        const payload = JSON.stringify(exportBackup(store));
+        if (Buffer.byteLength(payload) > backupLimit) {
+          throw new AppError(413, 'This workspace exceeds the JSON backup limit. Use the SQLite backup download.');
+        }
         res.setHeader('Content-Disposition', 'attachment; filename="faust-pixel-backup.json"');
-        return json(res, exportBackup(store));
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(payload);
       }
-      if (method === 'POST' && path === '/api/backup') return json(res, importBackup(store, await readJson(req, 50_000_000)));
+      if (method === 'GET' && path === '/api/backup.sqlite') return await downloadDatabase(store, res);
+      if (method === 'POST' && path === '/api/backup') return json(res, importBackup(store, await readJson(req, backupLimit)));
       throw new AppError(404, 'Page not found.');
     } catch (error) {
       if (res.destroyed) return;

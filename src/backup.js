@@ -1,6 +1,8 @@
 import { AppError, parse, schemas } from './domain.js';
 import { validateDocument } from './methodology.js';
 import { sha256 } from './store.js';
+import { mediaType } from './media.js';
+import { backupLimit, mediaSchema, uploadLimit } from './studio-schema.js';
 import { z } from 'zod';
 
 const identifier = z.uuid();
@@ -22,25 +24,40 @@ const definitions = {
 };
 const tables = Object.keys(definitions);
 const backupSchema = z.object({
-  format: z.literal('faust-pixel/1'),
-  tables: z.object(Object.fromEntries(tables.map(name => [name, z.array(definitions[name]).max(100000)])))
+  format: z.enum(['faust-pixel/1', 'faust-pixel/2']),
+  tables: z.object(Object.fromEntries(tables.map(name => [name, z.array(definitions[name]).max(100000)]))),
+  media: z.array(z.object({
+    hash: digest, bytes: z.string().max(Math.ceil(uploadLimit / 3) * 4)
+  })).max(100000).default([])
 });
 
 export function exportBackup(store) {
+  const size = store.db.prepare('SELECT sum(length(bytes)) AS size FROM media_blobs').get().size || 0;
+  if (size * 4 / 3 > backupLimit) throw new AppError(413, 'This workspace exceeds the JSON backup limit. Use the SQLite backup download.');
   return {
-    format: 'faust-pixel/1',
-    tables: Object.fromEntries(tables.map(table => [table, store.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]))
+    format: 'faust-pixel/2',
+    tables: Object.fromEntries(tables.map(table => [table, store.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()])),
+    media: store.db.prepare('SELECT hash, bytes FROM media_blobs ORDER BY rowid').all()
+      .map(({ hash, bytes }) => ({ hash, bytes: Buffer.from(bytes).toString('base64') }))
   };
 }
 
 export function importBackup(store, input) {
-  const { tables: data } = parse(backupSchema, input);
+  const { tables: data, media } = parse(backupSchema, input);
   const records = new Map(data.records.map(record => [record.id, record]));
   const revisions = new Map(data.record_revisions.map(row => [`${row.record_id}:${row.version}`, row]));
   const documents = new Map(data.documents.map(row => [row.id, row]));
   const documentRevisions = new Map(data.document_revisions.map(row => [`${row.document_id}:${row.hash}`, row]));
   const runs = new Set(data.runs.map(row => row.id));
+  const blobs = new Map();
   try {
+    for (const { hash, bytes } of media) {
+      const blob = Buffer.from(bytes, 'base64');
+      if (blobs.has(hash) || blob.toString('base64') !== bytes || blob.length > uploadLimit || sha256(blob) !== hash) {
+        throw new Error('Invalid media payload or hash');
+      }
+      blobs.set(hash, blob);
+    }
     for (const row of data.records) {
       const body = parse(schemas[row.kind], JSON.parse(row.data));
       if (revisions.get(`${row.id}:${row.version}`)?.data !== row.data) throw new Error('Missing active record revision');
@@ -56,7 +73,21 @@ export function importBackup(store, input) {
       if (body.runId && !runs.has(body.runId)) throw new Error('Missing model run');
     }
     for (const row of data.record_revisions) {
-      parse(schemas[records.get(row.record_id).kind], JSON.parse(row.data));
+      const body = parse(schemas[records.get(row.record_id).kind], JSON.parse(row.data));
+      if (body.media) {
+        const asset = parse(mediaSchema, body.media);
+        const bytes = blobs.get(asset.hash);
+        if (!bytes || bytes.length !== asset.size || mediaType(bytes, asset.name) !== asset.mime) {
+          throw new Error('Invalid media reference');
+        }
+      }
+      for (const link of body.evidence || []) {
+        const source = revisions.get(`${link.sourceId}:${link.sourceVersion}`);
+        const sourceData = source ? JSON.parse(source.data) : null;
+        if (sourceData?.type !== 'source' || !sourceData.sourceText?.text.includes(link.quote)) {
+          throw new Error('Evidence link does not match the source revision');
+        }
+      }
     }
     for (const row of data.documents) {
       const metadata = JSON.parse(row.metadata);
@@ -79,6 +110,8 @@ export function importBackup(store, input) {
       throw new AppError(409, 'Import requires an empty workspace. Start Faust Pixel with a separate data directory to restore this backup.');
     }
     store.db.exec('PRAGMA defer_foreign_keys = ON');
+    const insertMedia = store.db.prepare('INSERT INTO media_blobs VALUES (?, ?)');
+    for (const [hash, bytes] of blobs) insertMedia.run(hash, bytes);
     for (const table of tables) {
       for (const row of data[table]) {
         const entries = Object.entries(row);
@@ -92,5 +125,5 @@ export function importBackup(store, input) {
     }
     store.db.exec("UPDATE runs SET status = 'cancelled' WHERE status = 'running'");
   });
-  return { records: data.records.length, documents: data.documents.length };
+  return { records: data.records.length, documents: data.documents.length, media: blobs.size };
 }

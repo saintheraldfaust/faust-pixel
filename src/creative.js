@@ -69,7 +69,10 @@ export async function runCreative(store, provider, input, signal) {
           saved = candidates.map(candidate => candidate.id);
         } else {
           saved = output.suggestions.map(suggestion => store.create('suggestion', input.scopeId, {
-            ...suggestion, runId
+            ...suggestion, runId,
+            ...(suggestion.type === 'script' && pass.scriptPatch ? {
+              scriptPatch: pass.scriptPatch, targetId: pass.scriptPatch.artifactId
+            } : {})
           }).id);
         }
         const result = { summary: output.summary, uncertainties: output.uncertainties, records: saved, usage: completion.usage };

@@ -18,7 +18,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     const version = this.db.prepare('PRAGMA user_version').get().user_version;
-    if (version > 1) throw new Error('This database was created by a newer version of Faust Pixel.');
+    if (version > 2) throw new Error('This database was created by a newer version of Faust Pixel.');
     if (version === 0) this.transaction(() => this.db.exec(`
       CREATE TABLE records (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, scope_id TEXT REFERENCES records(id),
@@ -46,6 +46,10 @@ export class Store {
         result TEXT CHECK(result IS NULL OR json_valid(result))
       );
       PRAGMA user_version = 1;
+    `));
+    if (version < 2) this.transaction(() => this.db.exec(`
+      CREATE TABLE media_blobs (hash TEXT PRIMARY KEY, bytes BLOB NOT NULL);
+      PRAGMA user_version = 2;
     `));
   }
 
@@ -105,6 +109,13 @@ export class Store {
       .all(id).map(row => ({ ...row, data: JSON.parse(row.data) }));
   }
 
+  revision(id, version) {
+    const row = this.db.prepare('SELECT data FROM record_revisions WHERE record_id = ? AND version = ?')
+      .get(id, version);
+    if (!row) throw new AppError(404, 'Record revision not found.');
+    return JSON.parse(row.data);
+  }
+
   artifacts(scope) {
     const ids = [scope.id];
     const origin = scope.kind === 'candidate' ? scope :
@@ -153,16 +164,29 @@ export class Store {
     });
   }
 
-  decide(id, { status, body, reason }) {
+  decide(id, { status, body, reason, applyToScript }) {
     return this.transaction(() => {
       const suggestion = this.get(id);
       if (suggestion.kind !== 'suggestion' || suggestion.status !== 'proposed') {
         throw new AppError(409, 'This suggestion has already been reviewed.');
       }
-      const accepted = status === 'accepted' ? this.create('artifact', suggestion.scopeId, {
+      let accepted = null;
+      if (status === 'accepted' && applyToScript) {
+        const patch = suggestion.scriptPatch;
+        if (!patch) throw new AppError(400, 'This suggestion has no selected script passage.');
+        const script = this.get(patch.artifactId);
+        if (script.type !== 'script' || script.scopeId !== suggestion.scopeId || script.version !== patch.version ||
+          script.body.slice(patch.start, patch.end) !== patch.original) {
+          throw new AppError(409, 'The script changed after this suggestion. Save it as a separate record or review the new passage.');
+        }
+        const replacement = body ?? suggestion.body;
+        accepted = this.update(script.id, {
+          body: script.body.slice(0, patch.start) + replacement + script.body.slice(patch.end)
+        }, script.version);
+      } else if (status === 'accepted') accepted = this.create('artifact', suggestion.scopeId, {
         title: suggestion.title, type: suggestion.type, body: body ?? suggestion.body,
         relatedIds: [id], status: 'unverified'
-      }) : null;
+      });
       if (reason) this.create('artifact', suggestion.scopeId, {
         title: `${status === 'accepted' ? 'Accepted' : 'Rejected'}: ${suggestion.title}`.slice(0, 300),
         type: 'feedback', body: reason, relatedIds: [id]
