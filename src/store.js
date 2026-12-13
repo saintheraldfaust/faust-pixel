@@ -200,6 +200,16 @@ export class Store {
     `).all(id);
   }
 
+  documentRevision(id, hash) {
+    this.document(id);
+    const revision = this.db.prepare(`
+      SELECT hash, content, provenance, created_at AS createdAt FROM document_revisions
+      WHERE document_id = ? AND hash = ?
+    `).get(id, hash);
+    if (!revision) throw new AppError(404, 'Revision not found.');
+    return revision;
+  }
+
   saveDocument(id, content, provenance, expectedHash) {
     const current = this.document(id);
     if (current.activeHash !== expectedHash) throw new AppError(409, 'This methodology has a newer revision.');

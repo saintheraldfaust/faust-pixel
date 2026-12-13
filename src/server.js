@@ -184,6 +184,10 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
       if (method === 'GET' && path === '/api/methodology') {
         return json(res, store.documents().map(({ content, ...meta }) => meta));
       }
+      const revision = path.match(/^\/api\/methodology\/([a-z][a-z0-9.-]*)\/revisions\/([a-f0-9]{64})$/);
+      if (method === 'GET' && revision) {
+        return json(res, store.documentRevision(revision[1], revision[2]));
+      }
       const document = path.match(/^\/api\/methodology\/([a-z.-]+[a-z0-9.-]*)$/);
       if (document) {
         const [, id] = document;

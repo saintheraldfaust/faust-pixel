@@ -336,6 +336,7 @@ function traceHtml(trace) {
 function runList(runs) {
   return `<section class="card"><h2>AI run history</h2>${runs.length ? runs.map(run =>
     `<details class="record"><summary>${e(label(run.operation))} · ${e(run.status)} <small>${e(new Date(run.createdAt).toLocaleString())}</small></summary>
+      ${run.trace.request ? `<p class="prose"><strong>Creator direction</strong>\n${e(run.trace.request)}</p>` : ''}
       <p class="prose">${e(run.result?.summary || run.result?.message)}</p>
       ${run.result?.uncertainties?.length ? `<p class="prose">${e(run.result.uncertainties.join('\n'))}</p>` : ''}
       ${traceHtml(run.trace)}</details>`).join('') : '<p class="muted">Run an action to record the methodology it received.</p>'}</section>`;
@@ -372,7 +373,9 @@ function documentEditor(doc) {
     <div><button class="primary">Approve and activate revision</button></div></form>
     ${doc.history.length ? `<details class="record"><summary>Revisions</summary>${doc.history.map(row =>
       `<div class="record"><code>${e(row.hash)}</code><br><small>${e(row.provenance)} · ${e(row.createdAt.slice(0, 10))}</small>
-      ${row.hash === doc.activeHash ? '' : `<div>${button('rollback-method', 'Activate revision', row.hash, 'quiet')}</div>`}</div>`).join('')}</details>` : ''}
+      <div class="row">${button('view-revision', 'View Markdown', row.hash, 'quiet')}
+      ${row.hash === doc.activeHash ? '' : button('rollback-method', 'Activate revision', row.hash, 'quiet')}</div>
+      <div data-revision="${e(row.hash)}"></div></div>`).join('')}</details>` : ''}
     ${doc.sectionIndex?.length ? `<details class="record"><summary>Worksheet sections and routing</summary>
        <ol>${doc.sectionIndex.map(section => `<li>${e(section.id)} · ${e(section.heading)}</li>`).join('')}</ol>
        ${Object.entries(doc.operationRoutes).map(([op, sections]) => `<p><strong>${e(label(op))}</strong> <small>${e(sections.join(', '))}</small></p>`).join('')}
@@ -610,6 +613,10 @@ main.addEventListener('click', async event => {
     } else if (action === 'rollback-method') {
       await api(`/api/methodology/${state.document.id}`, { method: 'POST', data: { hash: value, expectedHash: state.document.activeHash } });
       await render();
+    } else if (action === 'view-revision') {
+      const revision = await api(`/api/methodology/${state.document.id}/revisions/${value}`);
+      const output = main.querySelector(`[data-revision="${value}"]`);
+      if (output) output.innerHTML = textarea('snapshot', 'Revision Markdown', revision.content, 'class="editor" readonly');
     } else if (action === 'save-source') {
       await create('artifact', state.research[Number(value)], state.scope.record.id);
       toast('Source lead saved.');

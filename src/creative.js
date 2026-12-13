@@ -48,7 +48,9 @@ export async function runCreative(store, provider, input, signal) {
       completed.push({ pillar: pass.primaryPillar, error: pass.error });
       continue;
     }
-    const runId = store.beginRun(input.scopeId, input.operation, { ...pass.trace, model: provider.model });
+    const runId = store.beginRun(input.scopeId, input.operation, {
+      ...pass.trace, model: provider.model, request: input.request
+    });
     try {
       signal.throwIfAborted();
       const completion = await provider.complete(pass.messages, signal);

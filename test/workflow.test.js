@@ -140,6 +140,9 @@ test('discovery and existing-project research send authentic worksheet sections 
   const history = await req(`/api/scope/${existing.id}`);
   assert.equal(history.runs[0].trace.documents.find(document => document.id === worksheetId).hash, version.activeHash);
   assert.equal(history.runs[1].trace.documents.find(document => document.id === worksheetId).hash, originalHash);
+  const snapshot = await req(`/api/methodology/${worksheetId}/revisions/${originalHash}`);
+  assert.equal(snapshot.content, original);
+  assert.equal((await req(`/api/methodology/${worksheetId}`)).activeHash, version.activeHash);
   await req(`/api/methodology/${worksheetId}`, 'POST', { hash: originalHash, expectedHash: version.activeHash });
   assert.equal((await req(`/api/methodology/${worksheetId}`)).activeHash, originalHash);
 });
