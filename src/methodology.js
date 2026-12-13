@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { AppError, operations, pillars } from './domain.js';
 
@@ -53,7 +53,8 @@ function optionalFile(paths, validate = () => {}) {
       const content = bytes.toString('utf8');
       if (!bytes.equals(Buffer.from(content))) throw new Error('The file is not valid UTF-8.');
       validate(content);
-      return { file: { content, provenance: path }, path };
+      const actualPath = realpathSync.native(path);
+      return { file: { content, provenance: actualPath }, path: actualPath };
     } catch (error) {
       if (error.code !== 'ENOENT' || paths.length === 1) return { path, diagnostic: error.message };
     }
