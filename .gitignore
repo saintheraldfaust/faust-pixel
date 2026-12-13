@@ -1,0 +1,10 @@
+/node_modules/
+/data/
+/.env
+/.env.*
+!/.env.example
+/An idiot explains worksheet.md
+/an idiot explains worksheet.md
+/Content_Engine_Ideation_and_Research_Protocol*.md
+/Content_Engine_Master_Specification*
+.DS_Store

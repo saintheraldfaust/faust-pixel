@@ -1,0 +1,675 @@
+const main = document.querySelector('main');
+const notice = document.querySelector('#notice');
+const state = { workspace: null, scope: null, document: null, filter: '', compare: new Set(), histories: new Map() };
+let running;
+let toastTimer;
+let navigation = 0;
+const dirty = new Set();
+
+const e = value => String(value ?? '').replace(/[&<>"']/g, char => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
+));
+const label = value => String(value).replace(/(^|[- ])\w/g, part => part.toUpperCase());
+const badge = value => `<span class="badge">${e(value)}</span>`;
+const pill = key => state.workspace.pillars[key] || key;
+const optionList = (options, selected) => options.map(item => {
+  const [value, name] = Array.isArray(item) ? item : [item, item];
+  return `<option value="${e(value)}" ${value === selected ? 'selected' : ''}>${e(name)}</option>`;
+}).join('');
+const pillarOptions = selected => optionList(Object.entries(state.workspace.pillars), selected);
+const button = (action, text, value = '', style = '') =>
+  `<button type="button" data-action="${action}" data-value="${e(value)}" class="${style}">${e(text)}</button>`;
+const link = (url, text, style = 'button') => `<a class="${style}" href="${e(url)}">${e(text)}</a>`;
+const field = (name, text, value = '', extra = '') =>
+  `<label class="field">${e(text)}<input name="${name}" value="${e(value)}" ${extra}></label>`;
+const textarea = (name, text, value = '', extra = '') =>
+  `<label class="field">${e(text)}<textarea name="${name}" rows="4" ${extra}>${e(value)}</textarea></label>`;
+const select = (name, text, options) => `<label class="field">${e(text)}<select name="${name}">${options}</select></label>`;
+const checkbox = (name, text, value, checked = false) =>
+  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}" ${checked ? 'checked' : ''}> ${e(text)}</label>`;
+const methodField = (name, text, selected) => `<fieldset><legend>${e(text)}</legend><div class="row">${Object.entries(state.workspace.pillars)
+  .map(([key, nameLabel]) => checkbox(name, nameLabel, key, selected.includes(key))).join('')}</div></fieldset>`;
+const scopeLink = (record, tab = '') => `#${record.kind}/${record.id}${tab ? `/${tab}` : ''}`;
+const excerpt = (value, length = 190) => value?.length > length ? `${value.slice(0, length)}…` : value;
+const isExternal = value => {
+  try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
+};
+
+async function api(path, { method = 'GET', data, signal } = {}) {
+  const options = { method, signal };
+  if (data !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Request failed.');
+  return result;
+}
+
+function toast(message, error = false) {
+  notice.textContent = message;
+  notice.setAttribute('role', error ? 'alert' : 'status');
+  clearTimeout(toastTimer);
+  if (message) toastTimer = setTimeout(() => { notice.textContent = ''; }, error ? 12000 : 5500);
+}
+
+function sectionTitle(title, text = '') {
+  return `<div class="hero"><h1>${e(title)}</h1>${text ? `<p class="intro">${e(text)}</p>` : ''}</div>`;
+}
+
+function home() {
+  const { projects, sessions } = state.workspace;
+  const recent = [...projects, ...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
+  return `${sectionTitle('Faust Pixel')}
+    <div class="entry-grid">
+      <section class="card"><h2>Discover an idea</h2><p>Explore an observation, a creative territory, or start with a blank brief.</p>
+        ${link('#discover', 'Open Discover')}</section>
+      <section class="card"><h2>Develop a project</h2><p>Take an existing premise through research, writing, production and publication.</p>
+        ${link('#projects', 'Open Projects', 'button primary')}</section>
+    </div>
+    ${recent.length ? `<section class="section"><h2>Recent work</h2><div class="grid">${recent.map(simpleCard).join('')}</div></section>` : ''}`;
+}
+
+function simpleCard(record) {
+  return `<article class="card"><div class="meta">${badge(record.stage || record.discoveryMode)} ${badge(record.mode)}</div>
+    <h3><a href="${scopeLink(record)}">${e(record.title)}</a></h3>
+    <p>${e(excerpt(record.premise || record.brief))}</p></article>`;
+}
+
+function discover() {
+  const { sessions, candidates } = state.workspace;
+  return `${sectionTitle('Discover', 'Start with a blank brief or bring a question, object, observation or constraint.')}
+    <div class="workspace"><section class="card"><h2>New session</h2><form data-form="new-session">
+      ${field('title', 'Session name', '', 'placeholder="Open discovery"')}
+      ${textarea('brief', 'Brief or notes')}
+      ${methodField('pillars', 'Pillars', Object.keys(state.workspace.pillars))}
+      <div class="grid">${select('mode', 'Depth', optionList(['Quick', 'Standard', 'Deep'], 'Standard'))}
+      ${select('discoveryMode', 'Approach', optionList(['Open exploration', 'Territory research', 'Pillar catalogue', 'Observation development', 'Project spin-offs', 'Cross-disciplinary synthesis', 'Time-boxed challenge', 'Reference study']))}</div>
+      <div><button class="primary">Start session</button></div></form></section>
+    <section class="card"><h2>Saved sessions</h2>${sessions.length ? sessions.map(session =>
+      `<div class="record"><a href="${scopeLink(session)}">${e(session.title)}</a><br><small>${e(session.discoveryMode)} · ${e(session.mode)}</small></div>`
+    ).join('') : '<p class="muted">Your discovery sessions will appear here.</p>'}</section></div>
+    <section class="section" id="catalogue"><div class="toolbar"><h2>Idea catalogue</h2>
+    <div class="row"><label>Find ideas <input id="catalogue-search" type="search" value="${e(state.filter)}"></label>
+    ${button('compare', 'Compare selected')}</div></div><div id="comparison"></div>
+    <div id="candidate-list" class="grid">${candidateList(candidates)}</div></section>`;
+}
+
+function candidateList(candidates) {
+  const search = state.filter.toLowerCase().trim();
+  const matches = candidates.filter(item => [item.title, item.premise, item.status, pill(item.primaryPillar)]
+    .join(' ').toLowerCase().includes(search));
+  return matches.length ? matches.map(candidateCard).join('') : '<p class="muted">No matching candidates.</p>';
+}
+
+function candidateCard(item) {
+  return `<article class="card"><div class="meta">${badge(pill(item.primaryPillar))} ${badge(item.status)} ${badge(item.evidenceStatus)}</div>
+    <h3><a href="${scopeLink(item)}">${e(item.title)}</a></h3>
+    <p>${e(item.premise)}</p>${item.audienceEntryPoint ? `<p class="muted">${e(item.audienceEntryPoint)}</p>` : ''}
+    <small>${e(item.estimatedEffort || item.recommendation)}</small>
+    <div>${checkbox('compare', 'Select for comparison', item.id, state.compare.has(item.id))}</div></article>`;
+}
+
+function projects() {
+  return `${sectionTitle('Projects', 'Develop a premise, draft a script or plan the next shoot.')}
+    <div class="workspace"><section class="card"><h2>New project</h2><form data-form="new-project">
+      ${field('title', 'Working title', '', 'required maxlength="300"')}
+      ${textarea('premise', 'Premise or draft')}
+      ${select('primaryPillar', 'Primary pillar', pillarOptions())}
+      ${select('mode', 'Depth', optionList(['Quick', 'Standard', 'Deep'], 'Standard'))}
+      <div><button class="primary">Create project</button></div></form></section>
+      <section class="stack" aria-label="Saved projects">${state.workspace.projects.map(simpleCard).join('') || '<p class="muted">Your projects will appear here.</p>'}</section></div>`;
+}
+
+const tabs = {
+  session: ['Ideas', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
+  candidate: ['Premise', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
+  project: ['Premise', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'AI runs']
+};
+const tabTypes = {
+  premise: ['premise', 'note', 'question', 'answer', 'decision', 'feedback'],
+  ideas: ['question', 'answer', 'note'],
+  research: ['source', 'claim', 'competitor', 'reference', 'technique'],
+  experiments: ['experiment', 'observation', 'dataset'],
+  relationships: ['relationship'],
+  feedback: ['feedback', 'decision'],
+  comedy: ['comedy'],
+  narrative: ['beat'],
+  script: ['script'],
+  production: ['cue', 'shot', 'asset', 'edit'],
+  packaging: ['title', 'thumbnail'],
+  publication: ['publication', 'analytics', 'retrospective']
+};
+const defaultOps = {
+  ideas: 'discover', premise: 'premise', research: 'research', experiments: 'experiment',
+  relationships: 'relationships', feedback: 'chat', comedy: 'comedy', narrative: 'narrative',
+  script: 'script', production: 'production', packaging: 'packaging', publication: 'publication'
+};
+
+function scopePage(tabParam) {
+  const { record, artifacts, candidates, suggestions, runs, sourceRun } = state.scope;
+  const available = tabs[record.kind];
+  const active = tabParam || available[0].toLowerCase();
+  const types = tabTypes[active] || [];
+  const records = artifacts.filter(item => types.includes(item.type));
+  const tabName = available.find(name => name.toLowerCase() === active) || available[0];
+  const showAI = active !== 'ai runs' && active !== 'reading';
+  return `<a class="muted" href="#${record.kind === 'project' ? 'projects' : 'discover'}">${record.kind === 'project' ? 'Projects' : 'Discover'}</a>
+    ${sectionTitle(record.title, record.kind === 'candidate' ? record.premise : '')}
+    <div class="meta">${badge(record.kind === 'session' ? record.mode : pill(record.primaryPillar))}
+    ${record.stage ? badge(record.stage) : ''}${record.status ? badge(record.status) : ''}</div>
+    <nav class="subnav" aria-label="Workspace tools">${available.map(name =>
+      `<a href="${scopeLink(record, encodeURIComponent(name.toLowerCase()))}" ${name === tabName ? 'aria-current="page"' : ''}>${e(name)}</a>`
+    ).join('')}</nav>
+    ${active === 'ai runs' ? runList(sourceRun ? [...runs, sourceRun] : runs) : active === 'reading' ? reading(records.length ? records : artifacts.filter(x => x.type === 'script')) :
+    `<div class="workspace"><div class="stack">
+      ${active === 'ideas' ? sessionSettings(record) + manualCandidate(record) + `<div class="grid">${candidates.map(candidateCard).join('')}</div>` : ''}
+      ${active === 'premise' ? recordSettings(record) : ''}
+      ${active === 'research' ? researchSearch() : ''}
+      ${active === 'script' ? `<div class="row">${link(scopeLink(record, 'reading'), 'Reading view')}${button('export-script', 'Export Markdown')}</div>` : ''}
+      ${active === 'production' || active === 'experiments' ? `<div class="row">${button('export-csv', active === 'production' ? 'Export shot list' : 'Export experiment records', active)}</div>` : ''}
+      <section class="card"><h2>${e(tabName)} records</h2>
+        ${records.map(artifact).join('') || '<p class="muted">No records yet.</p>'}
+        ${types.length ? artifactForm(types) : ''}</section>
+      ${suggestions.length ? `<section class="card"><h2>Suggestion review</h2>${suggestions.map(suggestion).join('')}</section>` : ''}
+    </div>${showAI ? aiPanel(record, defaultOps[active] || 'chat', artifacts) : ''}</div>`}`;
+}
+
+function sessionSettings(record) {
+  return `<details class="card"><summary>Session settings</summary><form data-form="edit-workspace">
+    ${field('title', 'Session name', record.title, 'required')}
+    ${textarea('brief', 'Brief', record.brief)}
+    ${methodField('pillars', 'Pillars', record.pillars)}
+    ${select('mode', 'Depth', optionList(['Quick', 'Standard', 'Deep'], record.mode))}
+    <div><button>Save session</button></div></form></details>`;
+}
+
+function manualCandidate(record) {
+  return `<details class="card"><summary>Capture an idea</summary><form data-form="new-candidate">
+    ${field('title', 'Working title', '', 'required')}
+    ${textarea('premise', 'Premise', '', 'required')}
+    ${select('primaryPillar', 'Pillar', optionList(record.pillars.map(key => [key, pill(key)])))}
+    <div><button>Save candidate</button></div></form></details>`;
+}
+
+function recordSettings(record) {
+  const candidate = record.kind === 'candidate';
+  const catalogue = state.workspace.candidates.filter(item => item.id !== record.id);
+  return `<section class="card"><h2>${candidate ? 'Candidate details' : 'Project details'}</h2>
+    ${candidate ? `<div class="row">${record.projectId ? link(`#project/${record.projectId}`, 'Open commissioned project') :
+      button('commission', 'Commission as project', record.id, 'primary')}</div>` :
+    (record.candidateId ? `<p>${link(`#candidate/${record.candidateId}`, 'View original candidate', 'muted')}</p>` : '')}
+    <form data-form="edit-workspace">
+      ${field('title', 'Working title', record.title, 'required')}
+      ${textarea('premise', 'Premise', record.premise, 'required')}
+      ${select('primaryPillar', 'Primary pillar', pillarOptions(record.primaryPillar))}
+      ${methodField('secondaryPillars', 'Supporting pillars', record.secondaryPillars)}
+      ${candidate ? `
+        ${select('status', 'Editorial status', optionList(record.projectId ? ['commissioned'] : state.workspace.candidateStates, record.status))}
+        ${field('differentiation', 'Differentiation', record.differentiation)}
+        ${field('estimatedEffort', 'Estimated effort', record.estimatedEffort)}
+        ${textarea('recommendation', 'Editorial assessment', record.recommendation)}
+        ${textarea('editorialNote', 'Reason for the current editorial status', record.editorialNote)}
+        ${catalogue.length ? `<label class="field">Related ideas<select multiple name="relatedCandidateIds" size="3">${catalogue.map(item =>
+          `<option value="${item.id}" ${record.relatedCandidateIds.includes(item.id) ? 'selected' : ''}>${e(item.title)}</option>`).join('')}</select></label>` : ''}`
+      : `${select('stage', 'Project stage', optionList(state.workspace.stages, record.stage))}
+        ${select('mode', 'Depth', optionList(['Quick', 'Standard', 'Deep'], record.mode))}
+        ${textarea('constraints', 'Production constraints', record.constraints)}
+        <div>${checkbox('allowAI', 'Include this project in AI requests', 'yes', record.allowAI)}</div>`}
+      <div><button class="primary">Save details</button></div>
+    </form>
+    ${candidate ? candidateDossier(record) + `<details class="record"><summary>Branch this idea</summary>
+      ${deriveForm([record], 'Save branch')}</details>` : ''}</section>`;
+}
+
+function deriveForm(candidates, action) {
+  return `<form data-form="derive-candidate" data-ids="${candidates.map(item => item.id).join(',')}">
+    ${field('title', 'Working title', '', 'required')}
+    ${textarea('premise', 'Developed premise', candidates.length === 1 ? candidates[0].premise : '', 'required')}
+    <div><button>${e(action)}</button></div></form>`;
+}
+
+function candidateDossier(item) {
+  const fields = [
+    ['Observation', item.rawObservation], ['Discovery route', item.discoveryMethod],
+    ['Audience entry point', item.audienceEntryPoint], ['Tension or undertaking', item.centralTensionOrUndertaking],
+    ['Viewer reward', item.viewerReward], ['Creator fit', item.creatorFit], ['Premise variants', item.premiseVariants],
+    ['Research questions', item.researchQuestions], ['Experiment or activity', item.experimentOrActivity],
+    ['Narrative possibilities', item.narrativePossibilities], ['Comic possibilities', item.comicPossibilities],
+    ['Visual opportunities', item.visualOpportunities], ['Uncertainties', item.risksAndUncertainties]
+  ];
+  return `<details class="section"><summary>Discovery dossier</summary>${fields.filter(([, value]) => value?.length)
+    .map(([key, value]) => `<div class="record"><strong>${e(key)}</strong><div class="prose">${e(Array.isArray(value) ? value.join('\n') : value)}</div></div>`).join('')}
+    ${item.editorialRatings.map(rating => `<div class="record">${e(rating.criterion)} · ${rating.score}/5 <small>${e(rating.rationale)}</small></div>`).join('')}
+    ${item.sourceIds.map(id => { const source = state.scope.artifacts.find(record => record.id === id);
+      return source ? `<div class="record">${e(source.title)} · ${e(source.status)}</div>` : ''; }).join('')}
+    ${item.relatedCandidateIds.map(id => state.workspace.candidates.find(other => other.id === id)).filter(Boolean)
+      .map(other => `<div>${link(scopeLink(other), other.title, 'muted')}</div>`).join('')}</details>`;
+}
+
+function artifactForm(types) {
+  return `<details class="record"><summary>Add a record</summary><form data-form="new-artifact">
+    ${select('type', 'Record type', optionList(types.map(type => [type, label(type)])))}
+    ${field('title', 'Title', '', 'required')}
+    ${textarea('body', 'Content')}
+    ${field('url', 'Source or file URL', '', 'type="url"')}
+    <div><button>Add record</button></div></form></details>`;
+}
+
+function artifact(item) {
+  const history = state.histories.get(item.id);
+  const script = item.type === 'script';
+  const inherited = item.scopeId !== state.scope.record.id;
+  return `<details class="record" ${script ? 'open' : ''}>
+    <summary>${e(item.title)} <small>${e(label(item.type))}${inherited ? ' · from discovery' : ''}</small></summary>
+    ${item.url && isExternal(item.url) ? `<a href="${e(item.url)}" target="_blank" rel="noopener noreferrer">${e(item.url)}</a>` : ''}
+    ${item.source ? `<p><small>${e(item.source.provider)} · ${e(item.source.access)} · ${e(item.source.retrievedAt.slice(0, 10))}</small></p>` : ''}
+    <form data-form="edit-artifact" data-id="${item.id}" data-version="${item.version}">
+      ${field('title', 'Title', item.title, 'required')}
+      ${textarea('body', script ? 'Script' : 'Content', item.body, script ? 'class="editor script" data-autosave' : '')}
+      ${field('url', 'Source or file URL', item.url, 'type="url"')}
+      ${select('status', 'Evidence status', optionList(['unverified', 'metadata only', 'accessed', 'established', 'conditional', 'contested', 'preliminary', 'speculative', 'philosophical', 'observed'], item.status))}
+      ${['claim', 'relationship', 'answer', 'observation', 'dataset', 'cue', 'shot', 'asset'].includes(item.type) ?
+        `<label class="field">Linked records<select multiple name="relatedIds" size="3">${state.scope.artifacts.filter(other => other.id !== item.id).map(other =>
+          `<option value="${other.id}" ${item.relatedIds.includes(other.id) ? 'selected' : ''}>${e(other.title)} · ${e(other.type)}</option>`).join('')}</select></label>` : ''}
+      <div>${checkbox('includeInAI', 'Include in AI context', 'yes', item.includeInAI)}</div>
+      <div class="row"><button>Save</button>${button('record-history', 'History', item.id, 'quiet')}</div>
+    </form>
+    ${history ? `<details open><summary>Saved revisions</summary>${history.map(row =>
+      `<div class="row"><small>Version ${row.version} · ${e(new Date(row.createdAt).toLocaleString())}</small>
+        ${row.version === item.version ? '' : button('restore-record', 'Restore', `${item.id}/${item.version}/${row.version}`, 'quiet')}</div>`
+    ).join('')}</details>` : ''}</details>`;
+}
+
+function suggestion(item) {
+  return `<details class="record"><summary>${e(item.title)} <small>${e(item.status)}</small></summary>
+    ${item.status === 'proposed' ? `<form data-form="review" data-id="${item.id}">
+      ${textarea('body', 'Proposed content', item.body)}
+      ${field('reason', 'Reason or feedback')}
+      <div class="row"><button name="status" value="accepted" class="primary">Accept as record</button>
+      <button name="status" value="rejected" class="quiet">Reject</button></div></form>` :
+      `<p class="prose">${e(item.body)}</p>${item.reason ? `<p>${e(item.reason)}</p>` : ''}`}</details>`;
+}
+
+function reading(records) {
+  return `<section class="card reading">${records.map(item => `<h2>${e(item.title)}</h2><p class="prose">${e(item.body)}</p>`)
+    .join('') || 'Add a script to open reading mode.'}${button('print', 'Print', '', 'no-print')}</section>`;
+}
+
+function researchSearch() {
+  return `<section class="card"><h2>Find publications</h2>
+    <form data-form="research-search">
+    ${select('provider', 'Search provider', optionList([['crossref', 'Crossref publications'],
+      ...(state.workspace.competitionSearch ? [['youtube', 'YouTube competing coverage']] : [])]))}
+    ${field('query', 'Search terms shared with the provider', '', 'required maxlength="300"')}
+    <div><button>Search</button></div></form>
+    <div id="research-results"></div></section>`;
+}
+
+function aiPanel(record, operation, artifacts) {
+  const ops = state.workspace.operations.filter(key => record.kind === 'session' || key !== 'discover');
+  return `<aside class="card"><h2>Creative assistant</h2>
+    <p class="muted">${state.workspace.configuredModel ?
+      'Run sends the selected workspace records, approved memory and applicable methodology to your configured model.' :
+      'Connect a model in the local configuration to run AI tools.'}</p>
+    <form data-form="ai">
+      ${select('operation', 'Action', optionList(ops.map(key => [key, label(key)]), operation))}
+      ${textarea('request', 'Direction or question')}
+      ${artifacts.some(item => item.includeInAI) ? `<details><summary>Included records</summary>
+        <div class="stack">${artifacts.filter(item => item.includeInAI).map(item => checkbox('artifactIds', item.title, item.id, true)).join('')}</div>
+      </details>` : ''}
+      <div class="row"><button class="primary" name="intent" value="run" ${state.workspace.configuredModel && record.allowAI !== false ? '' : 'disabled'}>Run action</button>
+      <button name="intent" value="preview" class="quiet">Preview context</button>
+      ${button('cancel', 'Cancel run', '', 'quiet')}</div>
+    </form><div id="ai-result" class="section"></div></aside>`;
+}
+
+function traceHtml(trace) {
+  if (trace.error) return `<div class="record"><strong>${e(pill(trace.primaryPillar))}</strong><p class="error">${e(trace.error)}</p></div>`;
+  return `<div class="record"><strong>${e(pill(trace.primaryPillar))}</strong>
+    <ul>${trace.documents.map(doc => `<li>${e(doc.id)} · <code>${e(doc.hash)}</code><br><small>Sections ${e(doc.sections.join(', '))}</small></li>`).join('')}</ul>
+    <p class="muted">${trace.recordIds.length} workspace records · ${trace.memoryIds.length} approved memory records</p>
+    <details><summary>Record identifiers</summary><p class="prose"><code>${e([...trace.recordIds, ...trace.memoryIds].join('\n'))}</code></p></details></div>`;
+}
+
+function runList(runs) {
+  return `<section class="card"><h2>AI run history</h2>${runs.length ? runs.map(run =>
+    `<details class="record"><summary>${e(label(run.operation))} · ${e(run.status)} <small>${e(new Date(run.createdAt).toLocaleString())}</small></summary>
+      <p class="prose">${e(run.result?.summary || run.result?.message)}</p>
+      ${run.result?.uncertainties?.length ? `<p class="prose">${e(run.result.uncertainties.join('\n'))}</p>` : ''}
+      ${traceHtml(run.trace)}</details>`).join('') : '<p class="muted">Run an action to record the methodology it received.</p>'}</section>`;
+}
+
+function knowledge() {
+  const current = state.document;
+  return `${sectionTitle('Knowledge', 'Edit methodology, review creative memory and export the workspace.')}
+    <div class="workspace"><div class="stack">
+    <section class="card"><h2>Methodology registry</h2><div class="stack">${state.documents.map(doc =>
+      `<div class="record"><a href="#knowledge/${e(doc.id)}">${e(doc.title)}</a><br><small>${doc.activeHash ? e(doc.activeHash.slice(0, 12)) : 'Source inactive'}</small></div>`
+    ).join('')}</div></section>
+    ${current ? documentEditor(current) : ''}</div>
+    <div class="stack"><section class="card"><h2>Creative memory</h2>
+    <form data-form="new-memory">
+      ${field('title', 'Preference name', '', 'required')}
+      ${textarea('body', 'Preference or lesson', '', 'required')}
+      ${select('pillar', 'Pillar', optionList([['', 'All pillars'], ...Object.entries(state.workspace.pillars)]))}
+      ${select('operation', 'Operation', optionList([['', 'All operations'], ...state.workspace.operations.map(key => [key, label(key)])]))}
+      <div>${checkbox('approved', 'Approve for future AI requests', 'yes')}</div><div><button>Save memory</button></div></form>
+    ${state.workspace.memory.map(memoryCard).join('')}</section>
+    <section class="card"><h2>Backup</h2>
+      <p>${link('/api/backup', 'Download workspace backup')}</p>
+      <form data-form="import"><label class="field">Restore into an empty workspace<input name="file" type="file" accept=".json,application/json" required></label>
+      <div><button>Import backup</button></div></form></section></div></div>`;
+}
+
+function documentEditor(doc) {
+  return `<section class="card"><h2>${e(doc.title)}</h2>
+    ${doc.sourcePath ? `<small>${e(doc.sourcePath)}</small>` : ''}
+    ${doc.diagnostic ? `<p class="muted">${e(doc.diagnostic)}</p>` : ''}
+    ${doc.activeHash ? `<p><small>Active revision <code>${e(doc.activeHash)}</code></small></p>` : ''}
+    <form data-form="methodology">${textarea('content', 'Active Markdown', doc.content, 'class="editor" required')}
+    <div><button class="primary">Approve and activate revision</button></div></form>
+    ${doc.history.length ? `<details class="record"><summary>Revisions</summary>${doc.history.map(row =>
+      `<div class="record"><code>${e(row.hash)}</code><br><small>${e(row.provenance)} · ${e(row.createdAt.slice(0, 10))}</small>
+      ${row.hash === doc.activeHash ? '' : `<div>${button('rollback-method', 'Activate revision', row.hash, 'quiet')}</div>`}</div>`).join('')}</details>` : ''}
+    ${doc.sectionIndex?.length ? `<details class="record"><summary>Worksheet sections and routing</summary>
+       <ol>${doc.sectionIndex.map(section => `<li>${e(section.id)} · ${e(section.heading)}</li>`).join('')}</ol>
+       ${Object.entries(doc.operationRoutes).map(([op, sections]) => `<p><strong>${e(label(op))}</strong> <small>${e(sections.join(', '))}</small></p>`).join('')}
+    </details>` : ''}</section>`;
+}
+
+function memoryCard(item) {
+  return `<details class="record"><summary>${e(item.title)} <small>${e(item.status)}</small></summary>
+    <form data-form="edit-memory" data-id="${item.id}" data-version="${item.version}">
+      ${field('title', 'Preference name', item.title, 'required')}${textarea('body', 'Preference or lesson', item.body, 'required')}
+      ${select('pillar', 'Pillar', optionList([['', 'All pillars'], ...Object.entries(state.workspace.pillars)], item.pillar || ''))}
+      ${select('operation', 'Operation', optionList([['', 'All operations'], ...state.workspace.operations.map(key => [key, label(key)])], item.operation || ''))}
+      ${select('status', 'Status', optionList(['proposed', 'approved', 'retired'], item.status))}
+      <div><button>Save changes</button></div></form></details>`;
+}
+
+function path() {
+  return (location.hash.slice(1) || 'home').split('/').map(value => decodeURIComponent(value));
+}
+
+async function render({ focus = false } = {}) {
+  const requestId = ++navigation;
+  const [page, id, tab] = path();
+  try {
+    const workspace = await api('/api/workspace');
+    const scope = ['session', 'project', 'candidate'].includes(page) ? await api(`/api/scope/${id}`) : null;
+    const documents = page === 'knowledge' ? await api('/api/methodology') : null;
+    const documentRecord = page === 'knowledge' && id ? await api(`/api/methodology/${id}`) : null;
+    if (requestId !== navigation) return;
+    Object.assign(state, { workspace, scope, documents, document: documentRecord });
+    const selected = scope ? (page === 'project' ? 'projects' : 'discover') : page;
+    document.querySelectorAll('[data-nav]').forEach(anchor => {
+      if (anchor.dataset.nav === selected) anchor.setAttribute('aria-current', 'page');
+      else anchor.removeAttribute('aria-current');
+    });
+    document.querySelector('#connection').textContent = workspace.configuredModel ? 'Model connected' : 'Manual workspace';
+    main.innerHTML = scope ? scopePage(tab) : ({
+      home, discover, projects, knowledge
+    }[page] || home)();
+    if (focus) main.focus();
+  } catch (error) {
+    if (requestId === navigation) main.innerHTML = `<h1>Workspace unavailable</h1><p role="alert">${e(error.message)}</p>`;
+  }
+}
+
+function formValues(form) {
+  const data = new FormData(form);
+  return {
+    data, values: Object.fromEntries(data.entries())
+  };
+}
+
+const create = (kind, data, scopeId) => api('/api/records', { method: 'POST', data: { kind, data, scopeId } });
+const update = (id, version, changes) => api(`/api/records/${id}`, { method: 'PATCH', data: { version, changes } });
+
+function exportFile(filename, content, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function artifactChanges(form) {
+  const { data, values } = formValues(form);
+  return {
+    ...values, url: values.url || null,
+    relatedIds: form.elements.relatedIds ? data.getAll('relatedIds') : undefined,
+    includeInAI: data.has('includeInAI')
+  };
+}
+
+const timers = new WeakMap();
+const saves = new WeakMap();
+function saveArtifact(form) {
+  const changes = artifactChanges(form);
+  const persist = async () => {
+    const saved = await update(form.dataset.id, Number(form.dataset.version), changes);
+    form.dataset.version = saved.version;
+    const index = state.scope?.artifacts.findIndex(item => item.id === saved.id) ?? -1;
+    if (index >= 0) state.scope.artifacts[index] = saved;
+    if (form.elements.body.value === changes.body) dirty.delete(form);
+    return saved;
+  };
+  const pending = (saves.get(form) || Promise.resolve()).then(persist, persist);
+  saves.set(form, pending);
+  return pending;
+}
+
+async function invokeAI(form, data, values, intent) {
+  const out = document.querySelector('#ai-result');
+  const input = { scopeId: state.scope.record.id, operation: values.operation, request: values.request,
+    artifactIds: data.getAll('artifactIds') };
+  if (intent === 'preview') {
+    const result = await api('/api/ai/preview', { method: 'POST', data: input });
+    out.innerHTML = result.map(traceHtml).join('');
+    return;
+  }
+  if (running) throw new Error('Wait for the current AI action or cancel it.');
+  running = new AbortController();
+  out.textContent = 'Running creative action…';
+  try {
+    const result = await api('/api/ai', { method: 'POST', data: input, signal: running.signal });
+    await render();
+    const current = document.querySelector('#ai-result');
+    if (current && state.scope?.record.id === input.scopeId) current.innerHTML = result.map(item =>
+      `<div class="record"><strong>${e(pill(item.pillar))}</strong><p class="prose">${e(item.error || item.summary)}</p>
+      ${item.uncertainties?.length ? `<small>${e(item.uncertainties.join(' '))}</small>` : ''}</div>`).join('');
+  } finally {
+    running = null;
+  }
+}
+
+main.addEventListener('submit', async event => {
+  const form = event.target;
+  if (!form.dataset.form) return;
+  event.preventDefault();
+  const { data, values } = formValues(form);
+  const scope = state.scope?.record;
+  const submitter = event.submitter;
+  if (submitter) submitter.disabled = true;
+  try {
+    switch (form.dataset.form) {
+      case 'new-session': {
+        const record = await create('session', { ...values, title: values.title || 'Open discovery', pillars: data.getAll('pillars') });
+        location.hash = scopeLink(record);
+        return;
+      }
+      case 'new-project': {
+        const record = await create('project', values);
+        location.hash = scopeLink(record);
+        return;
+      }
+      case 'new-candidate':
+        await create('candidate', values, scope.id);
+        break;
+      case 'derive-candidate': {
+        const candidate = await api('/api/candidates/derive', { method: 'POST', data: {
+          ...values, ids: form.dataset.ids.split(',')
+        } });
+        location.hash = scopeLink(candidate);
+        return;
+      }
+      case 'edit-workspace': {
+        const patch = { ...values };
+        if (scope.kind === 'session') patch.pillars = data.getAll('pillars');
+        else patch.secondaryPillars = data.getAll('secondaryPillars').filter(key => key !== patch.primaryPillar);
+        if (scope.kind === 'project') patch.allowAI = data.has('allowAI');
+        if (scope.kind === 'candidate') patch.relatedCandidateIds = data.getAll('relatedCandidateIds');
+        await update(scope.id, scope.version, patch);
+        break;
+      }
+      case 'new-artifact':
+        await create('artifact', { ...values, url: values.url || undefined }, scope.id);
+        break;
+      case 'edit-artifact':
+        clearTimeout(timers.get(form));
+        await saveArtifact(form);
+        toast('Saved.');
+        return;
+      case 'review':
+        await api(`/api/review/${form.dataset.id}`, { method: 'POST', data: { ...values, status: submitter?.value } });
+        break;
+      case 'new-memory':
+        await create('memory', { ...values, pillar: values.pillar || undefined, operation: values.operation || undefined,
+          status: data.has('approved') ? 'approved' : 'proposed' });
+        break;
+      case 'edit-memory':
+        await update(form.dataset.id, Number(form.dataset.version), {
+          ...values, pillar: values.pillar || null, operation: values.operation || null
+        });
+        break;
+      case 'methodology':
+        await api(`/api/methodology/${state.document.id}`, { method: 'PUT', data: { content: values.content, expectedHash: state.document.activeHash } });
+        break;
+      case 'import': {
+        const result = await api('/api/backup', { method: 'POST', data: JSON.parse(await data.get('file').text()) });
+        toast(`Imported ${result.records} records and ${result.documents} documents.`);
+        await render();
+        return;
+      }
+      case 'research-search': {
+        state.research = await api('/api/research', { method: 'POST', data: values });
+        const out = document.querySelector('#research-results');
+        if (out && state.scope?.record.id === scope.id) out.innerHTML = state.research.map((item, index) =>
+          `<div class="record"><a href="${e(item.url)}" target="_blank" rel="noopener noreferrer">${e(item.title)}</a>
+          <p><small>${e(item.source.access)}</small></p>${button('save-source', 'Save source lead', index)}</div>`).join('') || '<p>No results found.</p>';
+        return;
+      }
+      case 'ai':
+        await invokeAI(form, data, values, submitter?.value);
+        return;
+    }
+    dirty.delete(form);
+    await render();
+    toast('Saved.');
+  } catch (error) {
+    toast(error.name === 'AbortError' ? 'Run cancelled.' : error.message, error.name !== 'AbortError');
+    if (form.dataset.form === 'ai' && document.querySelector('#ai-result')) {
+      const out = document.querySelector('#ai-result');
+      out.textContent = error.name === 'AbortError' ? 'Run cancelled.' : error.message;
+    }
+  } finally {
+    if (submitter) submitter.disabled = false;
+  }
+});
+
+main.addEventListener('click', async event => {
+  const target = event.target.closest('[data-action]');
+  if (!target) return;
+  const { action, value } = target.dataset;
+  try {
+    if (action === 'commission') {
+      const project = await api(`/api/commission/${value}`, { method: 'POST' });
+      location.hash = scopeLink(project);
+    } else if (action === 'compare') {
+      const selected = state.workspace.candidates.filter(item => state.compare.has(item.id));
+      document.querySelector('#comparison').innerHTML = selected.length > 1 ?
+        `<div class="grid section">${selected.map(item => `<article class="card"><h3>${e(item.title)}</h3>
+        <p>${e(item.premise)}</p><p>${e(item.viewerReward)}</p><p>${e(item.differentiation)}</p>
+        <small>${e([item.evidenceStatus, item.estimatedEffort, item.recommendation].filter(Boolean).join(' · '))}</small></article>`).join('')}</div>
+        ${selected.length <= 4 ? `<details class="card section"><summary>Merge selected ideas</summary>${deriveForm(selected, 'Save merged idea')}</details>` : ''}`
+        : '<p class="muted">Select at least two ideas to compare.</p>';
+    } else if (action === 'record-history') {
+      state.histories.set(value, await api(`/api/records/${value}/history`));
+      const details = target.closest('details');
+      details.outerHTML = artifact(state.scope.artifacts.find(item => item.id === value));
+      main.querySelector(`form[data-id="${value}"]`)?.closest('details')?.setAttribute('open', '');
+    } else if (action === 'restore-record') {
+      const [id, version, revision] = value.split('/');
+      await api(`/api/records/${id}/restore`, { method: 'POST', data: { version: Number(version), revision: Number(revision) } });
+      state.histories.set(id, await api(`/api/records/${id}/history`));
+      await render();
+    } else if (action === 'rollback-method') {
+      await api(`/api/methodology/${state.document.id}`, { method: 'POST', data: { hash: value, expectedHash: state.document.activeHash } });
+      await render();
+    } else if (action === 'save-source') {
+      await create('artifact', state.research[Number(value)], state.scope.record.id);
+      toast('Source lead saved.');
+      await render();
+    } else if (action === 'cancel') {
+      running?.abort();
+    } else if (action === 'print') {
+      print();
+    } else if (action === 'export-script') {
+      const rows = state.scope.artifacts.filter(item => item.type === 'script');
+      exportFile('script.md', rows.map(item => `## ${item.title}\n\n${item.body}`).join('\n\n'));
+    } else if (action === 'export-csv') {
+      const rows = state.scope.artifacts.filter(item => tabTypes[value].includes(item.type));
+      const cell = value => `"${String(value).replaceAll('"', '""')}"`;
+      exportFile(`${value}.csv`, ['Type,Title,Content,Status', ...rows.map(item =>
+        [item.type, item.title, item.body, item.status].map(cell).join(','))].join('\r\n'), 'text/csv');
+    }
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+main.addEventListener('input', event => {
+  const target = event.target;
+  if (target.id === 'catalogue-search') {
+    state.filter = target.value;
+    document.querySelector('#candidate-list').innerHTML = candidateList(state.workspace.candidates);
+  }
+  if (target.name === 'compare') {
+    if (target.checked) state.compare.add(target.value);
+    else state.compare.delete(target.value);
+  }
+  if (target.matches('[data-autosave]')) {
+    const form = target.form;
+    dirty.add(form);
+    clearTimeout(timers.get(form));
+    timers.set(form, setTimeout(async () => {
+      try {
+        await saveArtifact(form);
+        toast('Script saved.');
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }, 900));
+  }
+});
+
+window.addEventListener('beforeunload', event => {
+  if (dirty.size) event.preventDefault();
+});
+window.addEventListener('hashchange', async () => {
+  for (const form of dirty) {
+    clearTimeout(timers.get(form));
+    try {
+      await saveArtifact(form);
+    } catch (error) {
+      toast(`Unsaved script: ${error.message}`, true);
+      return;
+    }
+  }
+  await render({ focus: true });
+});
+await render();
