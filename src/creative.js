@@ -68,12 +68,21 @@ export async function runCreative(store, provider, input, signal) {
           });
           saved = candidates.map(candidate => candidate.id);
         } else {
-          saved = output.suggestions.map(suggestion => store.create('suggestion', input.scopeId, {
-            ...suggestion, runId,
-            ...(suggestion.type === 'script' && pass.scriptPatch ? {
-              scriptPatch: pass.scriptPatch, targetId: pass.scriptPatch.artifactId
-            } : {})
-          }).id);
+          saved = output.suggestions.filter(item => item.type !== 'candidate-review' || pass.screening).map(suggestion => {
+            let screening;
+            if (suggestion.type === 'candidate-review') {
+              const cited = new Set(suggestion.review.evidenceIds);
+              const evidenceVersions = pass.screening.evidenceVersions.filter(item => cited.has(item.id));
+              screening = { ...pass.screening, ...suggestion.review, evidenceVersions,
+                evidenceIds: evidenceVersions.map(item => item.id) };
+            }
+            return store.create('suggestion', input.scopeId, {
+              ...suggestion, runId, screening,
+              ...(suggestion.type === 'script' && pass.scriptPatch ? {
+                scriptPatch: pass.scriptPatch, targetId: pass.scriptPatch.artifactId
+              } : {})
+            }).id;
+          });
         }
         const result = { summary: output.summary, uncertainties: output.uncertainties, records: saved, usage: completion.usage };
         store.finishRun(runId, 'completed', result);

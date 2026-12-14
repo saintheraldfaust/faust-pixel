@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { AppError, parse, schemas } from './domain.js';
 import { queueSearch } from './inquiry.js';
+import { publishScreening } from './editorial.js';
 
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const now = () => new Date().toISOString();
@@ -191,6 +192,10 @@ export class Store {
         accepted = this.update(script.id, {
           body: script.body.slice(0, patch.start) + replacement + script.body.slice(patch.end)
         }, script.version);
+      } else if (status === 'accepted' && suggestion.type === 'candidate-review' && suggestion.screening) {
+        accepted = publishScreening(this, this.get(suggestion.scopeId), {
+          ...suggestion.screening, version: suggestion.screening.candidateVersion, reason: body ?? suggestion.body
+        }, suggestion);
       } else if (status === 'accepted' && suggestion.type === 'search-task' && suggestion.search) {
         accepted = queueSearch(this, this.get(suggestion.scopeId), { ...suggestion.search, notes: body ?? suggestion.body });
       } else if (status === 'accepted') accepted = this.create('artifact', suggestion.scopeId, {

@@ -16,6 +16,8 @@ import {
 } from './domain.js';
 import { describeDocument, initializeMethodology, validateDocument } from './methodology.js';
 import { fetchArxivText, linkEvidence, saveSourceText } from './evidence.js';
+import { publishScreening } from './editorial.js';
+import { screeningEvidenceTypes, screeningStatuses } from './editorial-schema.js';
 import { answerQuestion, assignQuestionBranch, executeSearch, queueSearch } from './inquiry.js';
 import { answerStates, branchOperators, questionTypes } from './inquiry-schema.js';
 import { library, reuseMedia, serveMedia, uploadMedia } from './media.js';
@@ -34,6 +36,7 @@ const staticFiles = {
   '/context-records.js': ['../src/context-records.js', 'text/javascript; charset=utf-8'],
   '/questionnaire.js': ['../src/questionnaire.js', 'text/javascript; charset=utf-8'],
   '/inquiry.js': ['inquiry.js', 'text/javascript; charset=utf-8'],
+  '/editorial.js': ['editorial.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 const version = z.number().int().positive();
@@ -123,6 +126,7 @@ function createRecord(store, input) {
     delete body.sourceText;
     delete body.evidence;
     delete body.response;
+    delete body.screening;
     if (body.type === 'search-task') throw new AppError(400, 'Use the saved search action to add a search.');
     delete body.searchTask;
     if (body.type === 'question') assignQuestionBranch(store, scopeId, body.question?.branch);
@@ -155,6 +159,7 @@ function patchRecord(store, id, body, restore = false) {
         delete changes.media;
         delete changes.response;
         delete changes.searchTask;
+        delete changes.screening;
       }
       if (record.type === 'question') assignQuestionBranch(store, record.scopeId, changes.question?.branch, id);
       validateArtifactLinks(store, record.scopeId, parse(schemas.artifact, { ...record, ...changes }));
@@ -216,7 +221,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
       if (method === 'GET' && path === '/api/workspace') {
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
-          analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes,
+          analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes, screeningEvidenceTypes, screeningStatuses,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
@@ -225,6 +230,12 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         });
       }
       if (method === 'POST' && path === '/api/records') return json(res, createRecord(store, await readJson(req)), 201);
+      const screen = path.match(/^\/api\/screening\/([a-f0-9-]+)$/);
+      if (method === 'POST' && screen) {
+        const id = parse(identifier, screen[1]);
+        const input = await readJson(req);
+        return json(res, store.transaction(() => publishScreening(store, store.get(id), input)), 201);
+      }
       const inquiry = path.match(/^\/api\/(questionnaire|search-queue)\/([a-f0-9-]+)$/);
       if (method === 'POST' && inquiry) {
         const scope = store.get(parse(identifier, inquiry[2]));

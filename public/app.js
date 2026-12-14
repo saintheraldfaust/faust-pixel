@@ -1,5 +1,6 @@
 import { e, label, badge, optionList, button, link, field, textarea, select, checkbox, excerpt } from './ui.js';
 import { contextRecordIds } from './context-records.js';
+import { reviewDetails, screeningPanel } from './editorial.js';
 import {
   answerHistory, competitorChanges, competitorFields, discoverQueue, questionAnswer, questionDefinition,
   questionnairePanel, searchQueuePanel
@@ -115,7 +116,7 @@ function projects() {
 
 const tabs = {
   session: ['Ideas', 'Questions', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
-  candidate: ['Premise', 'Questions', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
+  candidate: ['Premise', 'Questions', 'Research', 'Screening', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
   project: ['Premise', 'Questions', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'AI runs']
 };
 const tabTypes = {
@@ -133,7 +134,7 @@ const tabTypes = {
   publication: ['publication', 'analytics', 'retrospective']
 };
 const defaultOps = {
-  ideas: 'discover', premise: 'premise', questions: 'questionnaire', research: 'research', experiments: 'experiment',
+  ideas: 'discover', premise: 'premise', questions: 'questionnaire', research: 'research', screening: 'screening', experiments: 'experiment',
   relationships: 'relationships', feedback: 'chat', comedy: 'comedy', narrative: 'narrative',
   script: 'script', production: 'production', packaging: 'packaging', publication: 'publication'
 };
@@ -160,6 +161,8 @@ function scopePage(tabParam) {
       ${active === 'premise' ? recordSettings(record) : ''}
       ${active === 'questions' ? questionnairePanel(state.scope, state.workspace) : ''}
       ${active === 'research' ? searchQueuePanel(state.scope, state.workspace) + researchSearch() : ''}
+      ${record.kind === 'candidate' && active === 'research' ? link(scopeLink(record, 'screening'), 'Screen with saved research') : ''}
+      ${record.kind === 'candidate' && active === 'screening' ? screeningPanel(record, artifacts, state.workspace) : ''}
       ${active === 'script' ? `<div class="row">${link(scopeLink(record, 'reading'), 'Reading view')}
         ${link(scopeLink(record, 'storyboard'), 'Storyboard')}${link(scopeLink(record, 'timeline'), 'Timeline')}
         ${button('export-script', 'Export Markdown')}</div>` : ''}
@@ -170,7 +173,7 @@ function scopePage(tabParam) {
         ${(active === 'script' ? orderScenes(records) : records).map(artifact).join('') || '<p class="muted">No records yet.</p>'}
         ${artifactForm(types)}</section>` : ''}
       ${suggestions.length ? `<section class="card"><h2>Suggestion review</h2>${suggestions.map(suggestion).join('')}</section>` : ''}
-    </div>${showAI ? aiPanel(record, studio ? 'production' : defaultOps[active] || 'chat', artifacts) : ''}</div>`}`;
+    </div>${showAI && !(active === 'screening' && record.status === 'commissioned') ? aiPanel(record, studio ? 'production' : defaultOps[active] || 'chat', artifacts) : ''}</div>`}`;
 }
 
 function sessionSettings(record) {
@@ -263,6 +266,7 @@ function artifact(item) {
     ${item.url && isExternal(item.url) ? `<a href="${e(item.url)}" target="_blank" rel="noopener noreferrer">${e(item.url)}</a>` : ''}
     ${item.source ? `<p><small>${e(item.source.provider)} · ${e(item.source.access)} · ${e(item.source.retrievedAt.slice(0, 10))}</small></p>` : ''}
     ${mediaRecord(item)}
+    ${item.screening ? reviewDetails(item.screening, state.scope.artifacts) : ''}
     <form data-form="edit-artifact" data-id="${item.id}" data-version="${item.version}" data-type="${item.type}">
       ${field('title', 'Title', item.title, 'required')}
       ${textarea('body', script ? 'Script' : 'Content', item.body, script ? 'class="editor script" data-autosave' : '')}
@@ -289,10 +293,11 @@ function suggestion(item) {
     ${item.status === 'proposed' ? `<form data-form="review" data-id="${item.id}">
       ${item.scriptPatch ? `<div class="script-original"><strong>Original passage</strong><p class="prose">${e(item.scriptPatch.original)}</p></div>` : ''}
       ${item.search ? `<p><small>Search ${e(item.search.provider)} for ${e(item.search.query)}</small></p>` : ''}
+      ${item.screening ? reviewDetails(item.screening, state.scope.artifacts) : ''}
       ${item.question ? `<p><small>Answer format · ${e(item.question.format)}${item.question.options.length ? ` · ${e(item.question.options.join(' / '))}` : ''}</small></p>` : ''}
       ${textarea('body', item.scriptPatch ? 'Proposed replacement' : 'Proposed content', item.body)}
       ${field('reason', 'Reason or feedback')}
-      <div class="row"><button name="status" value="accepted" class="primary">Accept as record</button>
+      <div class="row"><button name="status" value="accepted" class="primary">${item.screening ? 'Apply editorial decision' : 'Accept as record'}</button>
       ${item.scriptPatch ? '<button name="status" value="apply" class="primary">Apply to selected passage</button>' : ''}
       <button name="status" value="rejected" class="quiet">Reject</button></div></form>` :
       `<p class="prose">${e(item.body)}</p>${item.reason ? `<p>${e(item.reason)}</p>` : ''}`}</details>`;
@@ -314,7 +319,10 @@ function researchSearch() {
 }
 
 function aiPanel(record, operation, artifacts) {
-  const ops = state.workspace.operations.filter(key => record.kind === 'session' || key !== 'discover');
+  const ops = state.workspace.operations.filter(key => {
+    if (key === 'screening') return record.kind === 'candidate' && record.status !== 'commissioned';
+    return record.kind === 'session' || key !== 'discover';
+  });
   const included = new Set(contextRecordIds(artifacts, operation));
   return `<aside class="card"><h2>Creative assistant</h2>
     <p class="muted">${state.workspace.configuredModel ?
@@ -565,6 +573,11 @@ main.addEventListener('submit', async event => {
         break;
       case 'queue-search':
         await api(`/api/search-queue/${scope.id}`, { method: 'POST', data: values });
+        break;
+      case 'screen-decision':
+        await api(`/api/screening/${scope.id}`, { method: 'POST', data: {
+          ...values, version: scope.version, evidenceIds: data.getAll('evidenceIds')
+        } });
         break;
       case 'upload-media': {
         const file = data.get('file');

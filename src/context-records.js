@@ -4,6 +4,7 @@ const relevant = {
   discover: ['premise', 'source', 'competitor', 'search-task', 'note', 'feedback', 'answer'],
   questionnaire: ['question', 'answer', 'premise', 'note', 'decision'],
   premise: ['premise', 'answer', 'source', 'claim', 'decision', 'feedback'],
+  screening: ['claim', 'source', 'experiment', 'observation', 'competitor', 'decision', 'feedback', 'search-task'],
   research: ['claim', 'source', 'observation', 'experiment', 'competitor', 'dataset', 'search-task'],
   competition: ['competitor', 'reference', 'premise', 'source', 'search-task'],
   relationships: ['relationship', 'claim', 'source', 'premise'],

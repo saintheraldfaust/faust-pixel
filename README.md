@@ -35,6 +35,8 @@ Approve durable creative preferences in Knowledge to make them eligible for futu
 
 **Research** stores searches with a provider, query and reason. Save a search manually, use a candidate’s research question as a query, or accept a search proposal. Run a saved search to retrieve and store metadata leads. Retries link existing records for duplicate results, while query history and provider failures remain visible. Discover lists open searches across workspaces. Commissioning a candidate carries its searches and leads into the project.
 
+Open **Screening** on a discovery candidate after reviewing its sources and open questions. Record a manual decision or ask the creative assistant to propose a revised premise and editorial status. Applying a decision retains the prior premise, rationale, uncertainties and cited record versions. If the candidate or a cited record changes while a proposal is pending, review the updated material before applying it.
+
 Open **Coverage review** on a competitor record to document which material you reviewed, its premise, narrative, comedy and research approach. Record where your proposed investigation can add something and use the competition action to compare selected coverage records. A metadata result establishes a lead for review. The review records your assessment and the material it draws on.
 
 ## Production and research

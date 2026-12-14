@@ -79,6 +79,10 @@ export function importBackup(store, input) {
       }
       if (body.question?.branch && !records.has(body.question.branch.questionId)) throw new Error('Missing branch question');
       if (body.searchTask?.resultIds.some(id => !records.has(id))) throw new Error('Missing saved search result');
+      if (body.screening && (!revisions.has(`${body.screening.candidateId}:${body.screening.candidateVersion}`) ||
+        body.screening.evidenceVersions.some(item => !revisions.has(`${item.id}:${item.version}`)))) {
+        throw new Error('An editorial review is missing a record revision');
+      }
       if (body.media) {
         const asset = parse(mediaSchema, body.media);
         const bytes = blobs.get(asset.hash);

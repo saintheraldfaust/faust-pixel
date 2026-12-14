@@ -44,7 +44,14 @@ async function setup(t, { missing = false, providerError = false, contextTokens,
     const discovery = payload.messages[0].content.includes('Operation: discover.');
     const selected = JSON.parse(payload.messages[1].content).selectedPassage;
     const questionnaire = payload.messages[0].content.includes('Operation: questionnaire.');
-    const response = questionnaire
+    const screening = payload.messages[0].content.includes('Operation: screening.');
+    const response = screening
+      ? { summary: 'Test the narrower premise', suggestions: [{ title: 'Screen the investigation',
+        body: 'The source motivates a bounded comparison.', type: 'candidate-review',
+        review: { status: 'needs experiment', premise: 'Compare two equal waits with distinct indicators.',
+          evidenceIds: [sourceId.id, 'a4f9a9c8-21d8-43aa-affe-b0e80cda8820'], uncertainties: 'Run a controlled comparison.' }
+      }] }
+      : questionnaire
       ? { summary: 'One question', suggestions: [{
         title: 'How will you test it?', body: 'Pick a comparable method.', type: 'question',
         question: { format: 'single', options: ['Together', 'Separately'], example: 'Match the conditions.' }
@@ -462,4 +469,31 @@ test('questionnaire keeps branch rules, versioned original answers and worksheet
     questionId: parent.id, questionVersion: parent.version, expectedVersion: answer.version, state: 'dismissed'
   }, 201);
   await req(path, 'POST', { ...input, expectedVersion: revised.version }, 409);
+});
+
+test('screening keeps a proposed decision separate and records the evidence and old premise on approval', async t => {
+  const { req, create, captures, sourceId } = await setup(t);
+  const session = await create('session', { pillars: [explainer] });
+  const candidate = await create('candidate', {
+    title: 'A faster screen', premise: 'Make a wait shorter.', primaryPillar: explainer
+  }, session.id);
+  const record = await create('artifact', { title: 'Reference lead', type: 'source', status: 'metadata only' }, candidate.id);
+  sourceId.id = record.id;
+  const pass = await req('/api/ai', 'POST', { operation: 'screening', scopeId: candidate.id });
+  const before = await req(`/api/scope/${candidate.id}`);
+  assert.equal(before.record.premise, 'Make a wait shorter.');
+  assert.equal(before.record.status, 'captured');
+  assert.match(captures[0].messages[1].content, /metadata only/);
+  const proposal = before.suggestions.find(item => item.id === pass[0].records[0]);
+  assert.deepEqual(proposal.screening.evidenceVersions, [{ id: record.id, version: 1 }]);
+  await req(`/api/review/${proposal.id}`, 'POST', { status: 'accepted' });
+  const after = await req(`/api/scope/${candidate.id}`);
+  assert.equal(after.record.status, 'needs experiment');
+  assert.equal(after.record.premise, 'Compare two equal waits with distinct indicators.');
+  assert.ok(after.record.premiseVariants.includes(before.record.premise));
+  assert.deepEqual(after.artifacts.find(item => item.screening).screening.evidenceIds, [record.id]);
+
+  const second = await req('/api/ai', 'POST', { operation: 'screening', scopeId: candidate.id });
+  await req(`/api/records/${record.id}`, 'PATCH', { version: record.version, changes: { body: 'Revised citation note.' } });
+  await req(`/api/review/${second[0].records[0]}`, 'POST', { status: 'accepted' }, 409);
 });

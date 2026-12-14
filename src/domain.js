@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { screening, screeningDraft } from './editorial-schema.js';
 import {
   competitionReview, questionDefinition, questionDraft, questionnaireResponse, searchDraft, searchTask
 } from './inquiry-schema.js';
@@ -18,6 +19,7 @@ export const operations = {
   discover: 'Discover distinct premises using several suitable discovery routes. Screen and return up to four strong candidates per pillar. Name the concrete event or investigation, audience entry point, payoff, alternatives, feasibility, proposed follow-up and evidence status. Use accurate, differentiated promises.',
   questionnaire: 'Ask up to three specific adaptive questions about the current premise, mode and unresolved decisions. Use existing answers to skip resolved questions, identify dependencies, and request the minimum missing information. Give the reason for each question and identify relevant methodology sections.',
   premise: 'Compare genuinely different premises and the evidence or undertaking each promises. Apply the applicable editorial screening and commissioning criteria. Identify critical weaknesses and alternatives.',
+  screening: 'Review this candidate against its pillar’s editorial criteria and the selected research. Recommend keeping it on the shortlist, researching, testing, clarifying, postponing or rejecting it. Consider an alternative premise only if the evidence or undertaking warrants it.',
   research: 'Build a dossier around the central question. Separate claims and their support, qualifications, alternatives and access limitations. Use only supplied source IDs and propose precise verification queries for unresolved leads.',
   competition: 'Compare actual supplied references and assess substantive differentiation. Identify related queries and comparison criteria where only metadata or no coverage is available.',
   relationships: 'Map related mechanisms, competing explanations, analogies and potential independent premises. Explain and label the nature of each relationship.',
@@ -36,7 +38,7 @@ export const artifactTypes = [
   'note', 'question', 'answer', 'premise', 'source', 'claim', 'experiment', 'observation',
   'dataset', 'competitor', 'relationship', 'reference', 'technique', 'comedy', 'beat',
   'script', 'cue', 'shot', 'asset', 'edit', 'title', 'thumbnail', 'publication',
-  'analytics', 'retrospective', 'decision', 'feedback', 'search-task'
+  'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review'
 ];
 export const candidateStates = ['captured', 'researching', 'shortlisted', 'needs experiment',
   'needs clarification', 'postponed', 'rejected', 'archived'];
@@ -112,6 +114,7 @@ export const schemas = {
     analytics: analyticsSchema.nullish(), sourceText: sourceTextSchema.optional(),
     question: questionDefinition.nullish(), response: questionnaireResponse.optional(),
     searchTask: searchTask.optional(), competition: competitionReview.nullish(),
+    screening: screening.optional(),
     evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),
@@ -124,14 +127,16 @@ export const schemas = {
     title, body: paragraph, type: z.enum(artifactTypes), runId: identifier,
     targetId: identifier.optional(), status: z.enum(['proposed', 'accepted', 'rejected']).default('proposed'),
     reason: prose.default(''), acceptedArtifactId: identifier.optional(), scriptPatch: scriptPatch.optional(),
-    question: questionDraft.optional(), search: searchDraft.optional()
+    question: questionDraft.optional(), search: searchDraft.optional(), screening: screening.optional()
   })
 };
 
 export const result = z.object({
   summary: paragraph, suggestions: z.array(z.object({
-    title, body: paragraph, type: z.enum(artifactTypes), question: questionDraft.optional(), search: searchDraft.optional()
-  }).refine(item => item.type !== 'search-task' || item.search, 'A search suggestion needs a query and provider.')).max(16).default([]),
+    title, body: paragraph, type: z.enum(artifactTypes), question: questionDraft.optional(), search: searchDraft.optional(),
+    review: screeningDraft.optional()
+  }).refine(item => item.type !== 'search-task' || item.search, 'A search suggestion needs a query and provider.')
+    .refine(item => item.type !== 'candidate-review' || item.review, 'An editorial review needs a proposed decision.')).max(16).default([]),
   uncertainties: shortList
 });
 export const discoveryResult = z.object({
