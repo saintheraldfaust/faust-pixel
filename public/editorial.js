@@ -1,4 +1,4 @@
-import { badge, e, field, link, optionList, select, textarea } from './ui.js';
+import { badge, e, link, optionList, select, textarea } from './ui.js';
 
 function citations(review, records) {
   const titles = new Map(records.map(item => [item.id, item.title]));
@@ -18,7 +18,6 @@ export function screeningPanel(candidate, records, config) {
   const evidence = records.filter(record => config.screeningEvidenceTypes.includes(record.type));
   const history = records.filter(record => record.screening?.candidateId === candidate.id);
   return `<section class="card"><h2>Editorial screening</h2>
-    <p class="prose">${e(candidate.premise)}</p>
     <div class="row">${link(`#candidate/${candidate.id}/research`, 'Queue searches and review sources')}
       ${link(`#candidate/${candidate.id}`, 'Open commissioning')}</div>
     ${evidence.length ? `<p><small>${evidence.length} evidence records available. Review their status before deciding.</small></p>` :
