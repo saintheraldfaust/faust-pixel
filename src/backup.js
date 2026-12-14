@@ -95,6 +95,13 @@ export function importBackup(store, input) {
       }
       const storyIds = body.storyLink ? [body.storyLink.fromId, body.storyLink.toId] : body.runningJoke?.occurrenceIds || [];
       if (storyIds.some(id => !records.has(id))) throw new Error('Missing linked story beat');
+      if (body.retrospective && (!revisions.has(`${body.retrospective.publicationId}:${body.retrospective.publicationVersion}`) ||
+        body.retrospective.snapshots.some(item => !revisions.has(`${item.id}:${item.version}`)))) {
+        throw new Error('Missing reviewed publication or analytics revision');
+      }
+      const lesson = body.origin || body.lesson;
+      if (lesson && (!revisions.has(`${lesson.retrospectiveId}:${lesson.retrospectiveVersion}`) ||
+        records.get(lesson.projectId)?.kind !== 'project')) throw new Error('Missing lesson provenance');
       if (body.media) {
         const asset = parse(mediaSchema, body.media);
         const bytes = blobs.get(asset.hash);

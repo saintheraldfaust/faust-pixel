@@ -26,6 +26,8 @@ import { outlineKinds, referenceAccess, referenceFormats, techniqueOperations } 
 import { attachLibraryEntry, canUseLibraryEntry, getEntry, getReferenceNotes, referenceShelf, saveLibraryEntry, saveReferenceNote } from './references.js';
 import { techniqueCatalogue } from './techniques.js';
 import { Store } from './store.js';
+import { proposeLesson, reviewEvidence, saveRetrospective } from './retrospectives.js';
+import { retrospectiveTopics } from './retrospective-schema.js';
 import { isStoryNode } from './story-analysis.js';
 import { storyRoles, storyLinkKinds } from './story-schema.js';
 import {
@@ -44,6 +46,7 @@ const staticFiles = {
   '/editorial.js': ['editorial.js', 'text/javascript; charset=utf-8'],
   '/references.js': ['references.js', 'text/javascript; charset=utf-8'],
   '/story.js': ['story.js', 'text/javascript; charset=utf-8'],
+  '/retrospective.js': ['retrospective.js', 'text/javascript; charset=utf-8'],
   '/story-analysis.js': ['../src/story-analysis.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
@@ -137,6 +140,7 @@ function createRecord(store, input) {
     throw new AppError(400, 'Choose a parent workspace.');
   }
   if (kind === 'project') delete body.candidateId;
+  if (kind === 'memory') delete body.origin;
   if (kind === 'candidate') {
     delete body.projectId;
     delete body.runId;
@@ -149,6 +153,7 @@ function createRecord(store, input) {
     delete body.evidence;
     delete body.response;
     delete body.screening;
+    delete body.retrospective;
     delete body.libraryId;
     delete body.outline;
     if (body.type === 'reference-note') throw new AppError(400, 'Add an outline observation from a library reference.');
@@ -166,6 +171,7 @@ function patchRecord(store, id, body, restore = false) {
     const record = store.get(id);
     if (record.kind === 'suggestion') throw new AppError(400, 'Use suggestion review.');
     const { candidateId, projectId, runId, derivedFromIds, ...changes } = input.changes;
+    if (record.kind === 'memory') delete changes.origin;
     if (record.kind === 'candidate' && ((record.projectId && changes.status && changes.status !== 'commissioned') ||
       (!record.projectId && changes.status === 'commissioned'))) {
       throw new AppError(400, 'Use the commission action to link a candidate and project.');
@@ -187,6 +193,7 @@ function patchRecord(store, id, body, restore = false) {
         delete changes.searchTask;
         delete changes.screening;
         delete changes.libraryId;
+        delete changes.retrospective;
       }
       if (record.type === 'question') assignQuestionBranch(store, record.scopeId, changes.question?.branch, id);
       if (changes.technique?.referenceId && getEntry(store, changes.technique.referenceId).type !== 'reference') {
@@ -209,7 +216,9 @@ function scopeData(store, id) {
     suggestions: store.list('suggestion', id), runs: store.runs(id), sourceRun: store.sourceRun(record),
     techniques: referenceShelf(store).filter(item => item.type === 'technique').map(({ id, title, technique }) =>
       ({ id, title, operations: technique?.operations || [] })),
-    starterTechniques: techniqueCatalogue.map(({ title, operations }, index) => ({ title, operations, index }))
+    starterTechniques: techniqueCatalogue.map(({ title, operations }, index) => ({ title, operations, index })),
+    retrospectives: record.kind === 'project' ? store.list('artifact', id)
+      .filter(item => item.type === 'retrospective' && item.retrospective).map(item => reviewEvidence(store, item)) : []
   };
 }
 
@@ -256,7 +265,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
           analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes, screeningEvidenceTypes, screeningStatuses,
-          outlineKinds, referenceAccess, referenceFormats, techniqueOperations, storyRoles, storyLinkKinds,
+          outlineKinds, referenceAccess, referenceFormats, techniqueOperations, storyRoles, storyLinkKinds, retrospectiveTopics,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
@@ -265,6 +274,13 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         });
       }
       if (method === 'POST' && path === '/api/records') return json(res, createRecord(store, await readJson(req)), 201);
+      const retrospective = path.match(/^\/api\/retrospectives\/([a-f0-9-]+)(\/lesson)?$/);
+      if (method === 'POST' && retrospective) {
+        const record = store.get(parse(identifier, retrospective[1]));
+        const input = await readJson(req);
+        return json(res, retrospective[2] ? store.transaction(() => proposeLesson(store, record, input)) :
+          saveRetrospective(store, record, input), 201);
+      }
       if (path === '/api/library') {
         if (method === 'GET') return json(res, { entries: referenceShelf(store), catalogue: techniqueCatalogue });
         if (method === 'POST') return json(res, saveLibraryEntry(store, await readJson(req)), 201);

@@ -45,7 +45,13 @@ async function setup(t, { missing = false, providerError = false, contextTokens,
     const selected = JSON.parse(payload.messages[1].content).selectedPassage;
     const questionnaire = payload.messages[0].content.includes('Operation: questionnaire.');
     const screening = payload.messages[0].content.includes('Operation: screening.');
-    const response = screening
+    const reviewed = JSON.parse(payload.messages[1].content).reviewedPublications?.[0];
+    const response = reviewed
+      ? { summary: 'A conditional lesson', suggestions: [{
+        title: 'Show the result before the explanation', body: 'Try a brief reveal in a comparable video and record the effect.', type: 'memory-lesson',
+        retrospectiveId: reviewed.id
+      }] }
+      : screening
       ? { summary: 'Test the narrower premise', suggestions: [{ title: 'Screen the investigation',
         body: 'The source motivates a bounded comparison.', type: 'candidate-review',
         review: { status: 'needs experiment', premise: 'Compare two equal waits with distinct indicators.',
@@ -561,4 +567,42 @@ test('story workshops preserve links, track joke occurrences and identify revers
   await req(`/api/records/${payoff.id}`, 'PATCH', { version: payoff.version, changes: { story: { role: 'Payoff', order: 3 } } });
   await req('/api/ai', 'POST', { scopeId: project.id, operation: 'comedy' });
   assert.equal(JSON.parse(captures[1].messages[1].content).storyFindings, undefined);
+});
+
+test('retrospectives pin dated evidence and require approval before lessons reach later model calls', async t => {
+  const { create, req, captures } = await setup(t);
+  const project = await create('project', { title: 'Published diary', primaryPillar: diary });
+  const pub = await create('artifact', { type: 'publication', title: 'First release',
+    publication: { platform: 'YouTube', publishedAt: '2026-12-01' }
+  }, project.id);
+  const metrics = await create('artifact', { type: 'analytics', title: 'First week', analytics: {
+    publicationId: pub.id, start: '2026-12-01', end: '2026-12-07', collectedAt: '2026-12-08', metrics: { views: 125 }
+  } }, project.id);
+  const input = { publicationId: pub.id, snapshotIds: [metrics.id], satisfaction: 4,
+    notes: { enjoyment: 'Filming the reveal was fun.', audience: 'One early comment referred to the reveal.' } };
+  const first = await req(`/api/retrospectives/${project.id}`, 'POST', input, 201);
+  await req(`/api/records/${metrics.id}`, 'PATCH', { version: metrics.version, changes: {
+    analytics: { ...metrics.analytics, metrics: { views: 170 } }
+  } });
+  const revision = await req(`/api/retrospectives/${project.id}`, 'POST', { ...input, id: first.id, version: first.version,
+    notes: { ...input.notes, enjoyment: 'Filming the reveal remained my favourite part.' } }, 201);
+  assert.equal(revision.retrospective.snapshots[0].version, 1);
+  const review = (await req(`/api/scope/${project.id}`)).retrospectives[0];
+  assert.equal(review.snapshots[0].metrics.views, 125);
+  assert.deepEqual([review.snapshots[0].ageAtStart, review.snapshots[0].ageAtEnd], [0, 6]);
+  const generated = await req('/api/ai', 'POST', { operation: 'retrospective', scopeId: project.id });
+  assert.equal(JSON.parse(captures[0].messages[1].content).reviewedPublications[0].snapshots[0].metrics.views, 125);
+  const lesson = await req(`/api/review/${generated[0].records[0]}`, 'POST', { status: 'accepted' });
+  const generatedMemory = (await req('/api/workspace')).memory.find(item => item.id === lesson.acceptedArtifactId);
+  assert.equal(generatedMemory.status, 'proposed');
+  assert.equal(generatedMemory.origin.retrospectiveVersion, revision.version);
+  await req('/api/ai', 'POST', { operation: 'comedy', scopeId: project.id });
+  assert.ok(!captures[1].messages[0].content.includes(generatedMemory.body));
+  await req(`/api/records/${generatedMemory.id}`, 'PATCH', { version: generatedMemory.version, changes: { status: 'approved' } });
+  await req('/api/ai', 'POST', { operation: 'comedy', scopeId: project.id });
+  assert.ok(captures[2].messages[0].content.includes(generatedMemory.body));
+  const refreshed = await req(`/api/retrospectives/${project.id}`, 'POST', {
+    ...input, id: revision.id, version: revision.version, refreshEvidence: true
+  }, 201);
+  assert.equal(refreshed.retrospective.snapshots[0].version, 2);
 });

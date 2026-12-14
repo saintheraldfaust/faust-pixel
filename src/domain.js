@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { screening, screeningDraft } from './editorial-schema.js';
 import { outlineData, referenceData, techniqueData } from './reference-schema.js';
 import { runningJoke, storyBeat, storyLink } from './story-schema.js';
+import { lessonOrigin, retrospectiveData } from './retrospective-schema.js';
 import {
   competitionReview, questionDefinition, questionDraft, questionnaireResponse, searchDraft, searchTask
 } from './inquiry-schema.js';
@@ -41,7 +42,7 @@ export const artifactTypes = [
   'dataset', 'competitor', 'relationship', 'reference', 'technique', 'comedy', 'beat',
   'script', 'cue', 'shot', 'asset', 'edit', 'title', 'thumbnail', 'publication',
   'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review', 'reference-note',
-  'story-link', 'running-joke'
+  'story-link', 'running-joke', 'memory-lesson'
 ];
 export const candidateStates = ['captured', 'researching', 'shortlisted', 'needs experiment',
   'needs clarification', 'postponed', 'rejected', 'archived'];
@@ -121,28 +122,30 @@ export const schemas = {
     reference: referenceData.nullish(), technique: techniqueData.nullish(), outline: outlineData.optional(),
     libraryId: identifier.optional(),
     story: storyBeat.nullish(), storyLink: storyLink.optional(), runningJoke: runningJoke.optional(),
+    retrospective: retrospectiveData.optional(),
     evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),
   memory: z.object({
     title, body: paragraph, pillar: pillar.nullish(),
     operation: z.enum(Object.keys(operations)).nullish(),
-    status: z.enum(['proposed', 'approved', 'retired']).default('proposed')
+    status: z.enum(['proposed', 'approved', 'retired']).default('proposed'), origin: lessonOrigin.optional()
   }),
   suggestion: z.object({
     title, body: paragraph, type: z.enum(artifactTypes), runId: identifier,
     targetId: identifier.optional(), status: z.enum(['proposed', 'accepted', 'rejected']).default('proposed'),
     reason: prose.default(''), acceptedArtifactId: identifier.optional(), scriptPatch: scriptPatch.optional(),
-    question: questionDraft.optional(), search: searchDraft.optional(), screening: screening.optional()
+    question: questionDraft.optional(), search: searchDraft.optional(), screening: screening.optional(), lesson: lessonOrigin.optional()
   })
 };
 
 export const result = z.object({
   summary: paragraph, suggestions: z.array(z.object({
     title, body: paragraph, type: z.enum(artifactTypes), question: questionDraft.optional(), search: searchDraft.optional(),
-    review: screeningDraft.optional()
+    review: screeningDraft.optional(), retrospectiveId: identifier.optional()
   }).refine(item => item.type !== 'search-task' || item.search, 'A search suggestion needs a query and provider.')
-    .refine(item => item.type !== 'candidate-review' || item.review, 'An editorial review needs a proposed decision.')).max(16).default([]),
+    .refine(item => item.type !== 'candidate-review' || item.review, 'An editorial review needs a proposed decision.')
+    .refine(item => item.type !== 'memory-lesson' || item.retrospectiveId, 'A lesson requires a saved retrospective.')).max(16).default([]),
   uncertainties: shortList
 });
 export const discoveryResult = z.object({

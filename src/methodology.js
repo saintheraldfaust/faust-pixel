@@ -4,6 +4,7 @@ import { contextRecordIds } from './context-records.js';
 import { screeningRecords } from './editorial.js';
 import { canUseLibraryEntry, libraryContext } from './references.js';
 import { inspectStory } from './story-analysis.js';
+import { reviewEvidence } from './retrospectives.js';
 import { AppError, operations, pillars } from './domain.js';
 
 export const worksheetId = 'pillar.an-idiot-explains';
@@ -191,6 +192,8 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
   const evidence = contextualRecords.filter(item => !creatorRecords.includes(item));
   const references = libraryContext(store, selected);
   const storyFindings = ['comedy', 'narrative'].includes(operation) ? inspectStory(selected, { partial: true }) : [];
+  const retrospectives = operation === 'retrospective' ? selected.filter(item => item.retrospective)
+    .map(item => reviewEvidence(store, item, activeIds)) : [];
   const origin = scope.kind === 'project' && scope.candidateId ? store.get(scope.candidateId) : null;
   const catalogue = scope.kind === 'session' ? store.list('candidate', scope.id).slice(0, 24)
     .map(({ id, premise, status, primaryPillar, editorialNote }) => ({ id, premise, status, primaryPillar, editorialNote })) : [];
@@ -206,6 +209,7 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
     ...(references.length ? ['Creative reference observations represent the creator’s supplied study notes. Cite their access type and transfer techniques. Never infer that you watched a video or read material absent from the referenced observations.'] : []),
     `Operation: ${operation}. ${operations[operation]}`,
     ...(operation === 'screening' ? ['Return one candidate-review suggestion and optional research leads. candidate-review requires review with status (shortlisted, researching, needs experiment, needs clarification, postponed or rejected), premise (empty to keep the current premise), evidenceIds (IDs of supplied source, claim, competitor, experiment or observation records), and uncertainties. Put the reasoning in body. Metadata-only results are leads. Distinguish verified evidence, creator feedback and open questions. Never claim a search was run just because it was queued.'] : []),
+    ...(operation === 'retrospective' ? ['Treat satisfaction as creator feedback. Compare audience measures only across comparable reporting windows and ages. reviewedPublications contains the exact saved evidence revisions. Use a memory-lesson suggestion with a supplied retrospectiveId for a reusable hypothesis. Explain what evidence would challenge it and keep any recommendation conditional.'] : []),
     ...(operation === 'questionnaire' ? ['Honor dismissed questions. Revisit undecided answers only if the decision now matters. A question suggestion can include question with format, optional, example, and options for single or multiple selection. Supported formats are text, markdown, single, multiple, number, scale, records, comparison, and entries.'] : []),
     ...(['research', 'competition', 'screening'].includes(operation) ? ['For a concrete follow-up query, use a search-task suggestion with search containing query and provider (crossref or youtube). A search proposal has no retrieved evidence until the creator runs it. Competitor metadata alone cannot establish narrative, jokes, visual treatment, or research depth.'] : []),
     ...(scriptPatch ? ['Limit proposed script revisions to the selected passage. A script suggestion body must contain only its exact replacement text. Use a note suggestion for commentary.'] : []),
@@ -213,7 +217,7 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
     `Approved creator memory: ${JSON.stringify(memory.map(({ id, title, body }) => ({ id, title, body })))}`,
     operation === 'discover'
       ? 'Return JSON with summary, uncertainties (string array), and candidates. Candidate fields: title, premise, rawObservation, discoveryMethod, audienceEntryPoint, centralTensionOrUndertaking, viewerReward, creatorFit, premiseVariants, titleCandidates, researchQuestions, sourceIds, differentiation, experimentOrActivity, narrativePossibilities, comicPossibilities, visualOpportunities, productionConstraints, estimatedEffort, formatOptions, risksAndUncertainties, recommendation, editorialRatings (criterion, score 0–5, rationale). Omit unknown fields. Leave citations empty if unverified.'
-      : 'Return JSON with summary, uncertainties (string array), and suggestions (array of objects with title, body and type). Use a type from: note, question, premise, claim, experiment, competitor, relationship, comedy, beat, script, cue, shot, asset, edit, title, thumbnail, publication, retrospective, decision, search-task, candidate-review.'
+      : 'Return JSON with summary, uncertainties (string array), and suggestions (array of objects with title, body and type). Use a type from: note, question, premise, claim, experiment, competitor, relationship, comedy, beat, script, cue, shot, asset, edit, title, thumbnail, publication, retrospective, decision, search-task, candidate-review, memory-lesson.'
   ].join('\n\n');
   return {
     messages: [
@@ -223,6 +227,7 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
         creatorRecords, currentCatalogue: catalogue, pastEditorialDecisions: archive, externalEvidence: evidence,
         ...(references.length ? { creativeReferences: references } : {}),
         ...(storyFindings.length ? { storyFindings } : {}),
+        ...(retrospectives.length ? { reviewedPublications: retrospectives } : {}),
         ...(scriptPatch ? { selectedPassage: scriptPatch.original } : {})
       }) }
     ],
@@ -234,9 +239,12 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
       memoryIds: memory.map(item => item.id),
       ...(references.length ? { libraryRevisions: references.flatMap(({ id, version, observations }) =>
         [{ id, version }, ...observations.map(note => ({ id: note.id, version: note.version }))]) } : {}),
+      ...(retrospectives.length ? { retrospectiveRevisions: retrospectives.map(({ id, version, publication, snapshots }) =>
+        ({ id, version, publication: publication && { id: publication.id, version: publication.version },
+          snapshots: snapshots.map(item => ({ id: item.id, version: item.version })) })) } : {}),
       ...(scriptPatch ? { scriptSelection: { ...selection } } : {})
     },
-    sourceIds, scriptPatch,
+    sourceIds, scriptPatch, retrospectives,
     ...(operation === 'screening' ? { screening: {
       candidateId: scope.id, candidateVersion: scope.version, originalPremise: scope.premise,
       evidenceVersions: screeningRecords(selected)

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { AppError, parse, schemas } from './domain.js';
 import { queueSearch } from './inquiry.js';
 import { publishScreening } from './editorial.js';
+import { proposeLesson } from './retrospectives.js';
 
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const now = () => new Date().toISOString();
@@ -196,6 +197,14 @@ export class Store {
         accepted = publishScreening(this, this.get(suggestion.scopeId), {
           ...suggestion.screening, version: suggestion.screening.candidateVersion, reason: body ?? suggestion.body
         }, suggestion);
+      } else if (status === 'accepted' && suggestion.type === 'memory-lesson' && suggestion.lesson) {
+        const review = this.get(suggestion.lesson.retrospectiveId);
+        if (review.scopeId !== suggestion.scopeId || review.version !== suggestion.lesson.retrospectiveVersion) {
+          throw new AppError(409, 'The publication review changed. Revisit the proposed lesson before saving it.');
+        }
+        accepted = proposeLesson(this, review, {
+          title: suggestion.title, body: body ?? suggestion.body, pillar: this.get(review.scopeId).primaryPillar
+        }, suggestion.runId);
       } else if (status === 'accepted' && suggestion.type === 'search-task' && suggestion.search) {
         accepted = queueSearch(this, this.get(suggestion.scopeId), { ...suggestion.search, notes: body ?? suggestion.body });
       } else if (status === 'accepted') accepted = this.create('artifact', suggestion.scopeId, {

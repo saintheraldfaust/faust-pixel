@@ -57,6 +57,8 @@ Add a publication record for each published video or derivative. Enter metrics d
 
 For on-demand YouTube Analytics retrieval, set `YOUTUBE_ANALYTICS_ACCESS_TOKEN` to a read-only OAuth access token with YouTube and YouTube Analytics read access. Save the YouTube video URL on its publication, then choose **Retrieve YouTube Analytics**. The app stores the actual days returned and records the reported metrics as observations. Refresh the local token when it expires. [YouTube Analytics report authorization](https://developers.google.com/youtube/analytics/reference/reports/query)
 
+In **Retrospective**, select a publication and attach its dated analytics snapshots. Record creator satisfaction, what the audience responded to, and what you would change or repeat. The review pins the publication and analytics revisions. When a publication date is available, the review shows the age of each reporting window. Editing a reflection keeps the reviewed evidence until you choose to refresh it. A manual or AI-proposed lesson enters **Knowledge** awaiting approval. Approved lessons become eligible for future model requests according to their scope.
+
 ## Workspace backup
 
 Knowledge exports a JSON backup with records, revisions, methodology and media, up to 128 MiB. Restore the JSON in an empty workspace. Use **Download SQLite snapshot** for larger workspaces. To open a SQLite snapshot, place it in a new directory as `faust-pixel.sqlite` and start the app with `FAUST_PIXEL_DATA` set to that directory. Backups can contain unpublished scripts and media.

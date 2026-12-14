@@ -3,6 +3,7 @@ import { contextRecordIds } from './context-records.js';
 import { reviewDetails, screeningPanel } from './editorial.js';
 import { libraryCards, libraryEntryData, libraryNoteData, libraryPage, techniqueSuggestions } from './references.js';
 import { storyChanges, storyFields, storyWorkshop } from './story.js';
+import { retrospectiveData, retrospectivePanel } from './retrospective.js';
 import {
   answerHistory, competitorChanges, competitorFields, discoverQueue, questionAnswer, questionDefinition,
   questionnairePanel, searchQueuePanel
@@ -119,7 +120,7 @@ function projects() {
 const tabs = {
   session: ['Ideas', 'Questions', 'Research', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
   candidate: ['Premise', 'Questions', 'Research', 'Screening', 'Experiments', 'Relationships', 'Feedback', 'AI runs'],
-  project: ['Premise', 'Questions', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'AI runs']
+  project: ['Premise', 'Questions', 'Research', 'Experiments', 'Comedy', 'Narrative', 'Script', 'Production', 'Packaging', 'Publication', 'Retrospective', 'AI runs']
 };
 const tabTypes = {
   premise: ['premise', 'note', 'question', 'answer', 'decision', 'feedback'],
@@ -138,7 +139,7 @@ const tabTypes = {
 const defaultOps = {
   ideas: 'discover', premise: 'premise', questions: 'questionnaire', research: 'research', screening: 'screening', experiments: 'experiment',
   relationships: 'relationships', feedback: 'chat', comedy: 'comedy', narrative: 'narrative',
-  script: 'script', production: 'production', packaging: 'packaging', publication: 'publication'
+  script: 'script', production: 'production', packaging: 'packaging', publication: 'publication', retrospective: 'retrospective'
 };
 
 function scopePage(tabParam) {
@@ -170,6 +171,8 @@ function scopePage(tabParam) {
         ${button('export-script', 'Export Markdown')}</div>` : ''}
       ${studio ? productionStudio(active, record, artifacts) : ''}
       ${active === 'publication' ? analyticsPanel(artifacts, state.workspace.analyticsMetrics, state.workspace.youtubeAnalytics) : ''}
+      ${active === 'publication' && record.kind === 'project' ? link(scopeLink(record, 'retrospective'), 'Review a publication') : ''}
+      ${active === 'retrospective' ? retrospectivePanel(state.scope, state.workspace) : ''}
       ${['comedy', 'narrative'].includes(active) ? storyWorkshop(active, artifacts, state.workspace) : ''}
       ${techniqueSuggestions(state.scope, studio ? 'production' : defaultOps[active] || 'chat')}
       ${active === 'production' || active === 'experiments' ? `<div class="row">${button('export-csv', active === 'production' ? 'Export shot list' : 'Export experiment records', active)}</div>` : ''}
@@ -303,7 +306,8 @@ function suggestion(item) {
       ${item.question ? `<p><small>Answer format · ${e(item.question.format)}${item.question.options.length ? ` · ${e(item.question.options.join(' / '))}` : ''}</small></p>` : ''}
       ${textarea('body', item.scriptPatch ? 'Proposed replacement' : 'Proposed content', item.body)}
       ${field('reason', 'Reason or feedback')}
-      <div class="row"><button name="status" value="accepted" class="primary">${item.screening ? 'Apply editorial decision' : 'Accept as record'}</button>
+      <div class="row"><button name="status" value="accepted" class="primary">${item.screening ? 'Apply editorial decision' :
+        item.lesson ? 'Queue lesson for approval' : 'Accept as record'}</button>
       ${item.scriptPatch ? '<button name="status" value="apply" class="primary">Apply to selected passage</button>' : ''}
       <button name="status" value="rejected" class="quiet">Reject</button></div></form>` :
       `<p class="prose">${e(item.body)}</p>${item.reason ? `<p>${e(item.reason)}</p>` : ''}`}</details>`;
@@ -355,7 +359,10 @@ function traceHtml(trace) {
     <p class="muted">${trace.recordIds.length} workspace records · ${trace.memoryIds.length} approved memory records</p>
     <details><summary>Record identifiers</summary><p class="prose"><code>${e([...trace.recordIds, ...trace.memoryIds].join('\n'))}</code></p>
     ${trace.libraryRevisions?.length ? `<p class="prose"><strong>Library revisions</strong>\n${e(trace.libraryRevisions.map(item =>
-      `${item.id} · revision ${item.version}`).join('\n'))}</p>` : ''}</details></div>`;
+      `${item.id} · revision ${item.version}`).join('\n'))}</p>` : ''}
+    ${trace.retrospectiveRevisions?.length ? `<p class="prose"><strong>Reviewed publication revisions</strong>\n${e(trace.retrospectiveRevisions
+      .flatMap(review => [review, review.publication, ...review.snapshots].filter(Boolean))
+      .map(item => `${item.id} · revision ${item.version}`).join('\n'))}</p>` : ''}</details></div>`;
 }
 
 function runList(runs) {
@@ -409,6 +416,8 @@ function documentEditor(doc) {
 
 function memoryCard(item) {
   return `<details class="record"><summary>${e(item.title)} <small>${e(item.status)}</small></summary>
+    ${item.origin ? `<p>${link(`#project/${item.origin.projectId}/retrospective`, 'Open originating retrospective', 'muted')}
+      <small> · revision ${item.origin.retrospectiveVersion}</small></p>` : ''}
     <form data-form="edit-memory" data-id="${item.id}" data-version="${item.version}">
       ${field('title', 'Preference name', item.title, 'required')}${textarea('body', 'Preference or lesson', item.body, 'required')}
       ${select('pillar', 'Pillar', optionList([['', 'All pillars'], ...Object.entries(state.workspace.pillars)], item.pillar || ''))}
@@ -673,6 +682,17 @@ main.addEventListener('submit', async event => {
         toast(`YouTube returned ${result.reportedDays} reporting days · ${result.created} added · ${result.updated} updated.`);
         return;
       }
+      case 'retrospective':
+        await api(`/api/retrospectives/${scope.id}`, { method: 'POST',
+          data: retrospectiveData(data, values, form, state.workspace.retrospectiveTopics) });
+        break;
+      case 'retrospective-lesson':
+        await api(`/api/retrospectives/${form.dataset.id}/lesson`, { method: 'POST', data: {
+          ...values, pillar: values.scope === 'pillar' ? scope.primaryPillar : null
+        } });
+        toast('Lesson saved for approval in Knowledge.');
+        await render();
+        return;
       case 'source-text':
         await api(`/api/sources/${form.dataset.id}`, { method: 'PUT', data: { version: Number(form.dataset.version), text: values.text } });
         break;

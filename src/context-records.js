@@ -53,6 +53,12 @@ export function contextRecordIds(records, operation) {
     if (chosen.size < 24 && record.analytics && byId.has(record.analytics.publicationId)) {
       chosen.add(record.analytics.publicationId);
     }
+    if (record.retrospective) {
+      for (const id of [record.retrospective.publicationId, ...record.retrospective.snapshots.map(item => item.id)]) {
+        if (chosen.size >= 24) break;
+        if (byId.has(id)) chosen.add(id);
+      }
+    }
   }
   return [...chosen];
 }

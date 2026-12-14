@@ -68,7 +68,9 @@ export async function runCreative(store, provider, input, signal) {
           });
           saved = candidates.map(candidate => candidate.id);
         } else {
-          saved = output.suggestions.filter(item => item.type !== 'candidate-review' || pass.screening).map(suggestion => {
+          const reviews = new Map(pass.retrospectives.map(review => [review.id, review.version]));
+          saved = output.suggestions.filter(item => (item.type !== 'candidate-review' || pass.screening) &&
+            (item.type !== 'memory-lesson' || reviews.has(item.retrospectiveId))).map(suggestion => {
             let screening;
             if (suggestion.type === 'candidate-review') {
               const cited = new Set(suggestion.review.evidenceIds);
@@ -78,6 +80,10 @@ export async function runCreative(store, provider, input, signal) {
             }
             return store.create('suggestion', input.scopeId, {
               ...suggestion, runId, screening,
+              ...(suggestion.type === 'memory-lesson' ? { lesson: {
+                projectId: input.scopeId, retrospectiveId: suggestion.retrospectiveId,
+                retrospectiveVersion: reviews.get(suggestion.retrospectiveId), runId
+              } } : {}),
               ...(suggestion.type === 'script' && pass.scriptPatch ? {
                 scriptPatch: pass.scriptPatch, targetId: pass.scriptPatch.artifactId
               } : {})
