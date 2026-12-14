@@ -1,5 +1,6 @@
 import { e, label, badge, optionList, button, link, field, textarea, select, checkbox, excerpt } from './ui.js';
 import { contextRecordIds } from './context-records.js';
+import { helpPage } from './help.js';
 import { reviewDetails, screeningPanel } from './editorial.js';
 import { libraryCards, libraryEntryData, libraryNoteData, libraryPage, techniqueSuggestions } from './references.js';
 import { storyChanges, storyFields, storyWorkshop } from './story.js';
@@ -337,7 +338,7 @@ function aiPanel(record, operation, artifacts) {
   return `<aside class="card"><h2>Creative assistant</h2>
     <p class="muted">${state.workspace.configuredModel ?
       'Run sends the selected workspace records, approved memory and applicable methodology to your configured model.' :
-      'Connect a model in the local configuration to run AI tools.'}</p>
+      `Enable model-assisted work in the local configuration. ${link('#help/gemini', 'AI setup', 'muted')}`}</p>
     <form data-form="ai">
       ${select('operation', 'Action', optionList(ops.map(key => [key, label(key)]), operation))}
       <div id="selected-passage"></div>
@@ -370,6 +371,7 @@ function runList(runs) {
     `<details class="record"><summary>${e(label(run.operation))} · ${e(run.status)} <small>${e(new Date(run.createdAt).toLocaleString())}</small></summary>
       ${run.trace.request ? `<p class="prose"><strong>Creator direction</strong>\n${e(run.trace.request)}</p>` : ''}
       <p class="prose">${e(run.result?.summary || run.result?.message)}</p>
+      ${run.trace.model ? `<p><small>${run.trace.provider === 'gemini' ? 'Gemini · ' : ''}${e(run.trace.model)}</small></p>` : ''}
       ${run.result?.uncertainties?.length ? `<p class="prose">${e(run.result.uncertainties.join('\n'))}</p>` : ''}
       ${traceHtml(run.trace)}</details>`).join('') : '<p class="muted">Run an action to record the methodology it received.</p>'}</section>`;
 }
@@ -430,6 +432,21 @@ function path() {
   return (location.hash.slice(1) || 'home').split('/').map(value => decodeURIComponent(value));
 }
 
+function navigateHelp(id) {
+  main.querySelectorAll('.help-toc a').forEach(anchor => {
+    if (id && anchor.hash === `#help/${id}`) anchor.setAttribute('aria-current', 'location');
+    else anchor.removeAttribute('aria-current');
+  });
+  const heading = id && document.getElementById(`help-title-${id}`);
+  if (heading) {
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'start' });
+  } else {
+    main.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
+
 async function render({ focus = false } = {}) {
   const requestId = ++navigation;
   const [page, id, tab] = path();
@@ -441,22 +458,25 @@ async function render({ focus = false } = {}) {
     const library = page === 'library' ? await api('/api/library') : null;
     const librarySelection = library && id ? await api(`/api/library/${id}`) : null;
     if (requestId !== navigation) return;
-    Object.assign(state, { workspace, scope, documents, document: documentRecord, library, librarySelection });
+    Object.assign(state, { workspace, scope, documents, document: documentRecord, library, librarySelection, page });
     const selected = scope ? (page === 'project' ? 'projects' : 'discover') : page;
     document.querySelectorAll('[data-nav]').forEach(anchor => {
       if (anchor.dataset.nav === selected) anchor.setAttribute('aria-current', 'page');
       else anchor.removeAttribute('aria-current');
     });
-    document.querySelector('#connection').textContent = workspace.configuredModel ? 'Model connected' : 'Manual workspace';
+    document.querySelector('#connection').textContent = workspace.configuredModel
+      ? (workspace.aiProvider === 'gemini' ? 'Gemini configured' : 'Model configured') : 'Manual workspace';
     main.innerHTML = scope ? scopePage(tab) : ({
-      home, discover, projects, knowledge, library: () => libraryPage(library, librarySelection, workspace)
+      home, discover, projects, knowledge, library: () => libraryPage(library, librarySelection, workspace),
+      help: () => helpPage(workspace, id)
     }[page] || home)();
     main.querySelectorAll('[data-timeline-start]').forEach(bar => {
       const start = Number(bar.dataset.timelineStart) + 1;
       const end = Math.max(start + 1, Number(bar.dataset.timelineEnd) + 1);
       bar.style.gridColumn = `${start} / ${end}`;
     });
-    if (focus) main.focus();
+    if (page === 'help' && (id || focus)) navigateHelp(id);
+    else if (focus) main.focus();
   } catch (error) {
     if (requestId === navigation) main.innerHTML = `<h1>Workspace unavailable</h1><p role="alert">${e(error.message)}</p>`;
   }
@@ -766,7 +786,21 @@ main.addEventListener('click', async event => {
   if (!target) return;
   const { action, value } = target.dataset;
   try {
-    if (action === 'commission') {
+    if (action === 'check-ai-connection') {
+      const status = main.querySelector('#help-ai-check');
+      target.disabled = true;
+      status.classList.remove('error');
+      status.textContent = 'Checking the model connection…';
+      try {
+        const result = await api('/api/ai/check', { method: 'POST', data: {} });
+        status.textContent = `${result.provider || 'Model'} responded successfully. Model ${result.model}.`;
+      } catch (error) {
+        status.classList.add('error');
+        status.textContent = error.message;
+      } finally {
+        target.disabled = false;
+      }
+    } else if (action === 'commission') {
       const project = await api(`/api/commission/${value}`, { method: 'POST' });
       location.hash = scopeLink(project);
     } else if (action === 'compare') {
@@ -971,6 +1005,11 @@ window.addEventListener('beforeunload', event => {
   if (dirty.size) event.preventDefault();
 });
 window.addEventListener('hashchange', async () => {
+  const [page, id] = path();
+  if (page === 'help' && state.page === 'help') {
+    navigateHelp(id);
+    return;
+  }
   for (const form of dirty) {
     clearTimeout(timers.get(form));
     try {

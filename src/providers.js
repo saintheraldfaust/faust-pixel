@@ -1,69 +1,152 @@
 import { AppError } from './domain.js';
 
+const geminiModel = 'gemini-3.5-flash-lite';
+const geminiEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+export function providerType(env = process.env) {
+  const requested = env.AI_PROVIDER?.trim().toLowerCase();
+  if (requested) return ['gemini', 'openai'].includes(requested) ? requested : null;
+  if (env.GEMINI_API_KEY?.trim() || env.GEMINI_MODEL?.trim()) return 'gemini';
+  return env.OPENAI_MODEL?.trim() ? 'openai' : 'gemini';
+}
+
 export function modelProvider(env = process.env, fetcher = fetch) {
-  const model = env.OPENAI_MODEL;
-  const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const apiKey = env.OPENAI_API_KEY;
-  if (!model || (!apiKey && !env.OPENAI_BASE_URL)) return null;
+  const kind = providerType(env);
+  if (kind === 'gemini') return geminiProvider(env, fetcher);
+  if (kind === 'openai') return openAIProvider(env, fetcher);
+  return null;
+}
+
+function assertContext(messages, env) {
   const contextTokens = Number(env.FAUST_PIXEL_CONTEXT_TOKENS || 128000);
+  if (!Number.isSafeInteger(contextTokens) || contextTokens < 1) {
+    throw new AppError(422, 'Set FAUST_PIXEL_CONTEXT_TOKENS to a positive whole number.');
+  }
+  const estimate = Math.ceil(Buffer.byteLength(JSON.stringify(messages)) / 2) + 4096;
+  if (estimate > contextTokens) {
+    throw new AppError(422, 'The selected methodology and records exceed the configured model context estimate. Use Standard mode, fewer records or a larger context model.');
+  }
+}
+
+async function completeRequest(fetcher, url, options, signal, name, stream, read) {
+  const timeout = AbortSignal.timeout(180_000);
+  let response;
+  try {
+    response = await fetcher(url, {
+      ...options, method: 'POST',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    });
+  } catch {
+    if (signal?.aborted) throw signal.reason;
+    throw new AppError(502, `Could not reach ${name}.`);
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new AppError(response.status === 429 ? 429 : 502,
+      `${name} returned HTTP ${response.status}. Check availability, credentials and model configuration.`);
+  }
+  try {
+    return stream ? await readCompletionStream(response, read) : read(await response.json());
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof AppError) throw error;
+    throw new AppError(502, `${name} did not return a readable model response.`);
+  }
+}
+
+function geminiProvider(env, fetcher) {
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  const model = env.GEMINI_MODEL?.trim() || geminiModel;
   const stream = env.FAUST_PIXEL_STREAM === 'true';
+  const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
   return {
-    model,
-    async complete(messages, signal) {
-      const estimatedTokens = Math.ceil(Buffer.byteLength(JSON.stringify(messages)) / 2) + 4096;
-      if (estimatedTokens > contextTokens) {
-        throw new AppError(422, 'The selected methodology and records exceed the configured model context estimate. Use Standard mode, fewer records or a larger context model.');
-      }
-      const headers = { 'Content-Type': 'application/json' };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      let response;
-      try {
-        response = await fetcher(`${base}/chat/completions`, {
-          method: 'POST', headers,
-          body: JSON.stringify({
-            model, messages, response_format: { type: 'json_object' }, stream,
-            ...(stream ? { stream_options: { include_usage: true } } : {})
-          }),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)])
-        });
-      } catch (error) {
-        if (signal.aborted) throw signal.reason;
-        throw new AppError(502, 'Could not reach the model provider.');
-      }
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new AppError(response.status === 429 ? 429 : 502,
-          `Model provider returned HTTP ${response.status}. Check availability, credentials and model configuration.`);
-      }
-      if (stream) return readCompletionStream(response);
-      const payload = await response.json();
-      return {
-        text: payload.choices?.[0]?.message?.content,
-        finish: payload.choices?.[0]?.finish_reason,
-        usage: payload.usage
-      };
+    kind: 'gemini', label: 'Gemini', model,
+    complete(messages, signal) {
+      assertContext(messages, env);
+      const instructions = messages.filter(message => message.role === 'system')
+        .map(message => ({ text: message.content }));
+      const contents = messages.filter(message => message.role !== 'system').map(message => ({
+        role: message.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: message.content }]
+      }));
+      return completeRequest(fetcher, `${geminiEndpoint}/${encodeURIComponent(model)}:${method}`, {
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        redirect: 'error',
+        body: JSON.stringify({
+          contents,
+          ...(instructions.length ? { systemInstruction: { parts: instructions } } : {}),
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      }, signal, 'Gemini', stream, readGeminiResponse);
     }
   };
 }
 
-async function readCompletionStream(response) {
+function readGeminiResponse(payload) {
+  const candidate = payload.candidates?.[0];
+  const parts = candidate?.content?.parts || [];
+  const usage = payload.usageMetadata;
+  if (payload.promptFeedback?.blockReason && !candidate) {
+    throw new AppError(502, 'Gemini blocked this request. Review the selected context and edit the request.');
+  }
+  return {
+    text: parts.filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join(''),
+    finish: candidate?.finishReason?.toLowerCase(),
+    usage: usage ? {
+      prompt_tokens: usage.promptTokenCount, completion_tokens: usage.candidatesTokenCount,
+      total_tokens: usage.totalTokenCount, reasoning_tokens: usage.thoughtsTokenCount
+    } : undefined
+  };
+}
+
+function openAIProvider(env, fetcher) {
+  const model = env.OPENAI_MODEL?.trim();
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!model || (!apiKey && !env.OPENAI_BASE_URL)) return null;
+  const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const stream = env.FAUST_PIXEL_STREAM === 'true';
+  return {
+    kind: 'openai', label: 'OpenAI-compatible provider', model,
+    complete(messages, signal) {
+      assertContext(messages, env);
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      return completeRequest(fetcher, `${base}/chat/completions`, {
+        headers,
+        body: JSON.stringify({
+          model, messages, response_format: { type: 'json_object' }, stream,
+          ...(stream ? { stream_options: { include_usage: true } } : {})
+        })
+      }, signal, 'The model provider', stream, payload => {
+        const choice = payload.choices?.[0];
+        return { text: choice?.message?.content ?? choice?.delta?.content, finish: choice?.finish_reason, usage: payload.usage };
+      });
+    }
+  };
+}
+
+async function readCompletionStream(response, read) {
   const completion = { text: '' };
   let pending = '';
+  function accept(line) {
+    line = line.trim();
+    if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') return;
+    const event = read(JSON.parse(line.slice(5)));
+    completion.text += event.text || '';
+    if (event.finish) completion.finish = event.finish;
+    if (event.usage) completion.usage = event.usage;
+  }
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
     pending += chunk;
     let lineEnd = pending.indexOf('\n');
     while (lineEnd !== -1) {
-      const line = pending.slice(0, lineEnd).trim();
+      accept(pending.slice(0, lineEnd));
       pending = pending.slice(lineEnd + 1);
       lineEnd = pending.indexOf('\n');
-      if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
-      const event = JSON.parse(line.slice(5));
-      const choice = event.choices?.[0];
-      completion.text += choice?.delta?.content || '';
-      if (choice?.finish_reason) completion.finish = choice.finish_reason;
-      if (event.usage) completion.usage = event.usage;
     }
   }
+  if (pending) accept(pending);
   return completion;
 }
 

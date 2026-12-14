@@ -10,12 +10,17 @@ Install Node.js 24 or later, then run:
 
 ```sh
 npm ci
+cp -n .env.example .env
 npm start
 ```
 
 Open [the local workspace](http://127.0.0.1:3000). The server binds to loopback. It stores projects, revisions, source references and run history in SQLite under `data/`. Set `FAUST_PIXEL_DATA` to use another directory.
 
-Copy `.env.example` to `.env` to configure providers. Set `OPENAI_MODEL` and `OPENAI_API_KEY` for OpenAI, or use `OPENAI_BASE_URL` for a Chat Completions-compatible endpoint with JSON response mode. Set `FAUST_PIXEL_CONTEXT_TOKENS` to your model's context size and `FAUST_PIXEL_STREAM=true` if your provider supports streamed JSON completions. The app gathers and validates the entire response before saving proposals. Search works separately through Crossref or through YouTube when `YOUTUBE_API_KEY` is set. Both return metadata leads for review. [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat), [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), [YouTube search API](https://developers.google.com/youtube/v3/docs/search/list).
+The starter configuration selects Gemini. Set `GEMINI_API_KEY` in `.env`, restart Faust Pixel, and use **Help → Connect Gemini → Test AI connection**. The default model is `gemini-3.5-flash-lite`. To change it, edit `GEMINI_MODEL`. [Create a Gemini API key](https://aistudio.google.com/apikey), [Gemini model catalogue](https://aistudio.google.com/docs/models).
+
+For OpenAI or another Chat Completions-compatible endpoint, set `AI_PROVIDER=openai`, `OPENAI_MODEL`, and the applicable `OPENAI_API_KEY` or `OPENAI_BASE_URL`. Use `FAUST_PIXEL_CONTEXT_TOKENS` to adjust the app's context budget and `FAUST_PIXEL_STREAM=true` for streamed model responses. The app validates the complete response before saving proposals. Search uses separate providers. Crossref and YouTube return metadata leads for review. YouTube search requires `YOUTUBE_API_KEY`. [Gemini generation API](https://aistudio.google.com/api-reference/generate-content), [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat), [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), [YouTube search API](https://developers.google.com/youtube/v3/docs/search/list).
+
+The [in-app Help guide](http://127.0.0.1:3000/#help) explains the editorial workflow, where to start, how to use each tool, and how to manage revisions, credentials, and backups.
 
 Manual capture, writing, revision recovery, project development and export are available without a model. An AI action sends selected workspace records, methodology and approved creative memory to the configured provider. The action preselects recent records relevant to its task. Exclude individual records or disable AI context for a project from its settings. Search requests send the text you enter to the selected research provider.
 

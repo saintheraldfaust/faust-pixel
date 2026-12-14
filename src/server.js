@@ -21,7 +21,7 @@ import { screeningEvidenceTypes, screeningStatuses } from './editorial-schema.js
 import { answerQuestion, assignQuestionBranch, executeSearch, queueSearch } from './inquiry.js';
 import { answerStates, branchOperators, questionTypes } from './inquiry-schema.js';
 import { library, reuseMedia, serveMedia, uploadMedia } from './media.js';
-import { modelProvider, searchCompetition, searchPublications } from './providers.js';
+import { modelProvider, providerType, searchCompetition, searchPublications } from './providers.js';
 import { outlineKinds, referenceAccess, referenceFormats, techniqueOperations } from './reference-schema.js';
 import { attachLibraryEntry, canUseLibraryEntry, getEntry, getReferenceNotes, referenceShelf, saveLibraryEntry, saveReferenceNote } from './references.js';
 import { techniqueCatalogue } from './techniques.js';
@@ -47,6 +47,7 @@ const staticFiles = {
   '/references.js': ['references.js', 'text/javascript; charset=utf-8'],
   '/story.js': ['story.js', 'text/javascript; charset=utf-8'],
   '/retrospective.js': ['retrospective.js', 'text/javascript; charset=utf-8'],
+  '/help.js': ['help.js', 'text/javascript; charset=utf-8'],
   '/story-analysis.js': ['../src/story-analysis.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
@@ -267,7 +268,8 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
           analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes, screeningEvidenceTypes, screeningStatuses,
           outlineKinds, referenceAccess, referenceFormats, techniqueOperations, storyRoles, storyLinkKinds, retrospectiveTopics,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
-          configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
+          configuredModel: provider?.model || null, aiProvider: provider?.kind || providerType(env),
+          providerLabel: provider?.label || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
           projects: store.list('project'), candidates: store.list('candidate'), memory: store.list('memory'),
           researchQueue: store.researchQueue()
@@ -433,6 +435,24 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
           }), await readJson(req));
           return json(res, store.decide(id, body));
         }
+      }
+      if (method === 'POST' && path === '/api/ai/check') {
+        await readJson(req);
+        if (!provider) throw new AppError(503, 'Add your API key to .env and restart Faust Pixel.');
+        const completion = await provider.complete([
+          { role: 'system', content: 'Reply with the exact JSON object {"status":"ok"}.' },
+          { role: 'user', content: 'Check the Faust Pixel model connection.' }
+        ], cancel.signal);
+        let status;
+        try {
+          status = JSON.parse(completion.text)?.status;
+        } catch {
+          throw new AppError(502, 'The model replied, but its output was not valid JSON.');
+        }
+        if (status !== 'ok' || (completion.finish && completion.finish !== 'stop')) {
+          throw new AppError(502, 'The model returned an incomplete connection check.');
+        }
+        return json(res, { provider: provider.label, model: provider.model });
       }
       if (method === 'POST' && ['/api/ai', '/api/ai/preview'].includes(path)) {
         const input = parse(runRequest, await readJson(req));

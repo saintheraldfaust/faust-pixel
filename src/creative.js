@@ -49,7 +49,7 @@ export async function runCreative(store, provider, input, signal) {
       continue;
     }
     const runId = store.beginRun(input.scopeId, input.operation, {
-      ...pass.trace, model: provider.model, request: input.request
+      ...pass.trace, model: provider.model, provider: provider.kind, request: input.request
     });
     try {
       signal.throwIfAborted();
