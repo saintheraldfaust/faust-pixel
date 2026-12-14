@@ -497,3 +497,40 @@ test('screening keeps a proposed decision separate and records the evidence and 
   await req(`/api/records/${record.id}`, 'PATCH', { version: record.version, changes: { body: 'Revised citation note.' } });
   await req(`/api/review/${second[0].records[0]}`, 'POST', { status: 'accepted' }, 409);
 });
+
+test('library references and timestamped observations enter context only when linked and approved', async t => {
+  const { req, create, captures } = await setup(t);
+  const project = await create('project', { title: 'Creative study', primaryPillar: diary });
+  const reference = await req('/api/library', 'POST', {
+    type: 'reference', title: 'Study of a visual reveal', includeInAI: true,
+    reference: { format: 'Video', access: 'Watched or read', credit: 'Study source' }
+  }, 201);
+  const reveal = await req(`/api/library/${reference.id}/notes`, 'POST', {
+    title: 'The paper frame moves', body: 'The reveal follows a pause.', includeInAI: true,
+    outline: { kind: 'Reveal', at: 23.5, end: 26, access: 'Creator observation' }
+  }, 201);
+  const opening = await req(`/api/library/${reference.id}/notes`, 'POST', {
+    title: 'An early observation', body: 'A private note.', includeInAI: false,
+    outline: { kind: 'Opening', at: 2, access: 'Creator observation' }
+  }, 201);
+  const entry = await req(`/api/library/${reference.id}`);
+  assert.deepEqual(entry.notes.map(item => item.id), [opening.id, reveal.id]);
+  await req('/api/ai', 'POST', { operation: 'comedy', scopeId: project.id });
+  assert.ok(!captures[0].messages[1].content.includes(reference.title));
+  const pin = await req(`/api/library/${reference.id}/attach`, 'POST', { scopeId: project.id }, 201);
+  assert.equal((await req(`/api/library/${reference.id}/attach`, 'POST', { scopeId: project.id }, 201)).id, pin.id);
+  await req('/api/ai', 'POST', { operation: 'comedy', scopeId: project.id });
+  assert.ok(captures[1].messages[1].content.includes('The reveal follows a pause.'));
+  assert.ok(!captures[1].messages[1].content.includes('A private note.'));
+  const latest = (await req(`/api/scope/${project.id}`)).runs[0];
+  assert.deepEqual(latest.trace.libraryRevisions, [{ id: reference.id, version: 1 }, { id: reveal.id, version: 1 }]);
+  await req(`/api/records/${reference.id}`, 'PATCH', { version: 1, changes: { includeInAI: false } });
+  await req('/api/ai', 'POST', { operation: 'comedy', scopeId: project.id });
+  assert.ok(!captures[2].messages[1].content.includes(reference.title));
+  const technique = await req('/api/library', 'POST', { catalogueIndex: 4 }, 201);
+  assert.ok(technique.technique.operations.includes('comedy'));
+  const other = await setup(t);
+  await other.req('/api/backup', 'POST', await req('/api/backup'));
+  const restored = await other.req(`/api/library/${reference.id}`);
+  assert.equal(restored.notes[1].outline.at, 23.5);
+});

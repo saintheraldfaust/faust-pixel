@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { screening, screeningDraft } from './editorial-schema.js';
+import { outlineData, referenceData, techniqueData } from './reference-schema.js';
 import {
   competitionReview, questionDefinition, questionDraft, questionnaireResponse, searchDraft, searchTask
 } from './inquiry-schema.js';
@@ -38,7 +39,7 @@ export const artifactTypes = [
   'note', 'question', 'answer', 'premise', 'source', 'claim', 'experiment', 'observation',
   'dataset', 'competitor', 'relationship', 'reference', 'technique', 'comedy', 'beat',
   'script', 'cue', 'shot', 'asset', 'edit', 'title', 'thumbnail', 'publication',
-  'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review'
+  'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review', 'reference-note'
 ];
 export const candidateStates = ['captured', 'researching', 'shortlisted', 'needs experiment',
   'needs clarification', 'postponed', 'rejected', 'archived'];
@@ -115,6 +116,8 @@ export const schemas = {
     question: questionDefinition.nullish(), response: questionnaireResponse.optional(),
     searchTask: searchTask.optional(), competition: competitionReview.nullish(),
     screening: screening.optional(),
+    reference: referenceData.nullish(), technique: techniqueData.nullish(), outline: outlineData.optional(),
+    libraryId: identifier.optional(),
     evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),

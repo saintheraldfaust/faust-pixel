@@ -63,7 +63,11 @@ export function importBackup(store, input) {
       if (revisions.get(`${row.id}:${row.version}`)?.data !== row.data) throw new Error('Missing active record revision');
       const parent = records.get(row.scope_id);
       if (row.kind === 'candidate' && parent?.kind !== 'session') throw new Error('Invalid candidate session');
-      if (['artifact', 'suggestion'].includes(row.kind) && !['project', 'candidate', 'session'].includes(parent?.kind)) {
+      const libraryEntry = row.kind === 'artifact' && row.scope_id === null && ['reference', 'technique'].includes(body.type);
+      const libraryNote = row.kind === 'artifact' && body.type === 'reference-note' && body.outline &&
+        parent && parent.kind === 'artifact' && parent.scope_id === null && JSON.parse(parent.data).type === 'reference';
+      if (['artifact', 'suggestion'].includes(row.kind) && !['project', 'candidate', 'session'].includes(parent?.kind) &&
+        !libraryEntry && !libraryNote) {
         throw new Error('Invalid workspace record');
       }
       if (['session', 'project', 'memory'].includes(row.kind) && row.scope_id !== null) throw new Error('Invalid workspace scope');
@@ -74,6 +78,12 @@ export function importBackup(store, input) {
     }
     for (const row of data.record_revisions) {
       const body = parse(schemas[records.get(row.record_id).kind], JSON.parse(row.data));
+      for (const id of [body.libraryId, body.technique?.referenceId].filter(Boolean)) {
+        const link = records.get(id);
+        if (link?.kind !== 'artifact' || link.scope_id !== null || !['reference', 'technique'].includes(JSON.parse(link.data).type)) {
+          throw new Error('Missing creative library entry');
+        }
+      }
       if (body.response && JSON.parse(revisions.get(`${body.response.questionId}:${body.response.questionVersion}`)?.data || '{}').type !== 'question') {
         throw new Error('A questionnaire response is missing its original question revision');
       }

@@ -22,6 +22,9 @@ import { answerQuestion, assignQuestionBranch, executeSearch, queueSearch } from
 import { answerStates, branchOperators, questionTypes } from './inquiry-schema.js';
 import { library, reuseMedia, serveMedia, uploadMedia } from './media.js';
 import { modelProvider, searchCompetition, searchPublications } from './providers.js';
+import { outlineKinds, referenceAccess, referenceFormats, techniqueOperations } from './reference-schema.js';
+import { attachLibraryEntry, canUseLibraryEntry, getEntry, getReferenceNotes, referenceShelf, saveLibraryEntry, saveReferenceNote } from './references.js';
+import { techniqueCatalogue } from './techniques.js';
 import { Store } from './store.js';
 import {
   analyticsMetrics, analyticsSchema, backupLimit, evidenceRelations, sourceTextLimit, uploadLimit
@@ -37,6 +40,7 @@ const staticFiles = {
   '/questionnaire.js': ['../src/questionnaire.js', 'text/javascript; charset=utf-8'],
   '/inquiry.js': ['inquiry.js', 'text/javascript; charset=utf-8'],
   '/editorial.js': ['editorial.js', 'text/javascript; charset=utf-8'],
+  '/references.js': ['references.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 const version = z.number().int().positive();
@@ -127,6 +131,9 @@ function createRecord(store, input) {
     delete body.evidence;
     delete body.response;
     delete body.screening;
+    delete body.libraryId;
+    delete body.outline;
+    if (body.type === 'reference-note') throw new AppError(400, 'Add an outline observation from a library reference.');
     if (body.type === 'search-task') throw new AppError(400, 'Use the saved search action to add a search.');
     delete body.searchTask;
     if (body.type === 'question') assignQuestionBranch(store, scopeId, body.question?.branch);
@@ -147,8 +154,9 @@ function patchRecord(store, id, body, restore = false) {
     }
     if (record.kind === 'artifact') {
       if (!restore && changes.type && changes.type !== record.type &&
-        (['question', 'search-task'].some(type => [changes.type, record.type].includes(type)) || record.response)) {
-        throw new AppError(400, 'Questionnaire and saved search record types are fixed.');
+        (['question', 'search-task', 'reference-note'].some(type => [changes.type, record.type].includes(type)) ||
+          record.response || record.libraryId || record.scopeId === null)) {
+        throw new AppError(400, 'This record type is fixed.');
       }
       if (restore) {
         changes.sourceText = input.changes.sourceText;
@@ -160,8 +168,12 @@ function patchRecord(store, id, body, restore = false) {
         delete changes.response;
         delete changes.searchTask;
         delete changes.screening;
+        delete changes.libraryId;
       }
       if (record.type === 'question') assignQuestionBranch(store, record.scopeId, changes.question?.branch, id);
+      if (changes.technique?.referenceId && getEntry(store, changes.technique.referenceId).type !== 'reference') {
+        throw new AppError(400, 'Link the technique to a saved reference.');
+      }
       validateArtifactLinks(store, record.scopeId, parse(schemas.artifact, { ...record, ...changes }));
     }
     return store.update(id, changes, input.version);
@@ -173,9 +185,13 @@ function scopeData(store, id) {
   if (!workspaceTypes.includes(record.kind)) throw new AppError(400, 'This record is not a workspace.');
   return {
     record, artifacts: store.artifacts(record).map(({ sourceText, ...artifact }) => ({
-      ...artifact, textAccess: sourceText ? { provenance: sourceText.provenance, url: sourceText.url, retrievedAt: sourceText.retrievedAt } : null
+      ...artifact, includeInAI: artifact.includeInAI && canUseLibraryEntry(store, artifact),
+      textAccess: sourceText ? { provenance: sourceText.provenance, url: sourceText.url, retrievedAt: sourceText.retrievedAt } : null
     })), candidates: record.kind === 'session' ? store.list('candidate', id) : [],
-    suggestions: store.list('suggestion', id), runs: store.runs(id), sourceRun: store.sourceRun(record)
+    suggestions: store.list('suggestion', id), runs: store.runs(id), sourceRun: store.sourceRun(record),
+    techniques: referenceShelf(store).filter(item => item.type === 'technique').map(({ id, title, technique }) =>
+      ({ id, title, operations: technique?.operations || [] })),
+    starterTechniques: techniqueCatalogue.map(({ title, operations }, index) => ({ title, operations, index }))
   };
 }
 
@@ -222,6 +238,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
           analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes, screeningEvidenceTypes, screeningStatuses,
+          outlineKinds, referenceAccess, referenceFormats, techniqueOperations,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),
@@ -230,6 +247,21 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         });
       }
       if (method === 'POST' && path === '/api/records') return json(res, createRecord(store, await readJson(req)), 201);
+      if (path === '/api/library') {
+        if (method === 'GET') return json(res, { entries: referenceShelf(store), catalogue: techniqueCatalogue });
+        if (method === 'POST') return json(res, saveLibraryEntry(store, await readJson(req)), 201);
+      }
+      const reference = path.match(/^\/api\/library\/([a-f0-9-]+)(\/notes|\/attach)?$/);
+      if (reference) {
+        const entry = getEntry(store, parse(identifier, reference[1]));
+        if (method === 'GET' && !reference[2]) return json(res, { entry, notes: getReferenceNotes(store, entry) });
+        if (method === 'POST' && reference[2] === '/notes') {
+          return json(res, saveReferenceNote(store, entry, await readJson(req)), 201);
+        }
+        if (method === 'POST' && reference[2] === '/attach') {
+          return json(res, attachLibraryEntry(store, entry, await readJson(req)), 201);
+        }
+      }
       const screen = path.match(/^\/api\/screening\/([a-f0-9-]+)$/);
       if (method === 'POST' && screen) {
         const id = parse(identifier, screen[1]);

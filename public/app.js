@@ -1,6 +1,7 @@
 import { e, label, badge, optionList, button, link, field, textarea, select, checkbox, excerpt } from './ui.js';
 import { contextRecordIds } from './context-records.js';
 import { reviewDetails, screeningPanel } from './editorial.js';
+import { libraryCards, libraryEntryData, libraryNoteData, libraryPage, techniqueSuggestions } from './references.js';
 import {
   answerHistory, competitorChanges, competitorFields, discoverQueue, questionAnswer, questionDefinition,
   questionnairePanel, searchQueuePanel
@@ -168,6 +169,7 @@ function scopePage(tabParam) {
         ${button('export-script', 'Export Markdown')}</div>` : ''}
       ${studio ? productionStudio(active, record, artifacts) : ''}
       ${active === 'publication' ? analyticsPanel(artifacts, state.workspace.analyticsMetrics, state.workspace.youtubeAnalytics) : ''}
+      ${techniqueSuggestions(state.scope, studio ? 'production' : defaultOps[active] || 'chat')}
       ${active === 'production' || active === 'experiments' ? `<div class="row">${button('export-csv', active === 'production' ? 'Export shot list' : 'Export experiment records', active)}</div>` : ''}
       ${types.length ? `<section class="card"><h2>${e(tabName)} records</h2>
         ${(active === 'script' ? orderScenes(records) : records).map(artifact).join('') || '<p class="muted">No records yet.</p>'}
@@ -266,6 +268,7 @@ function artifact(item) {
     ${item.url && isExternal(item.url) ? `<a href="${e(item.url)}" target="_blank" rel="noopener noreferrer">${e(item.url)}</a>` : ''}
     ${item.source ? `<p><small>${e(item.source.provider)} · ${e(item.source.access)} · ${e(item.source.retrievedAt.slice(0, 10))}</small></p>` : ''}
     ${mediaRecord(item)}
+    ${item.libraryId ? `<p>${link(`#library/${item.libraryId}`, 'Open linked library entry', 'muted')}</p>` : ''}
     ${item.screening ? reviewDetails(item.screening, state.scope.artifacts) : ''}
     <form data-form="edit-artifact" data-id="${item.id}" data-version="${item.version}" data-type="${item.type}">
       ${field('title', 'Title', item.title, 'required')}
@@ -347,7 +350,9 @@ function traceHtml(trace) {
   return `<div class="record"><strong>${e(pill(trace.primaryPillar))}</strong>
     <ul>${trace.documents.map(doc => `<li>${e(doc.id)} · <code>${e(doc.hash)}</code><br><small>Sections ${e(doc.sections.join(', '))}</small></li>`).join('')}</ul>
     <p class="muted">${trace.recordIds.length} workspace records · ${trace.memoryIds.length} approved memory records</p>
-    <details><summary>Record identifiers</summary><p class="prose"><code>${e([...trace.recordIds, ...trace.memoryIds].join('\n'))}</code></p></details></div>`;
+    <details><summary>Record identifiers</summary><p class="prose"><code>${e([...trace.recordIds, ...trace.memoryIds].join('\n'))}</code></p>
+    ${trace.libraryRevisions?.length ? `<p class="prose"><strong>Library revisions</strong>\n${e(trace.libraryRevisions.map(item =>
+      `${item.id} · revision ${item.version}`).join('\n'))}</p>` : ''}</details></div>`;
 }
 
 function runList(runs) {
@@ -421,8 +426,10 @@ async function render({ focus = false } = {}) {
     const scope = ['session', 'project', 'candidate'].includes(page) ? await api(`/api/scope/${id}`) : null;
     const documents = page === 'knowledge' ? await api('/api/methodology') : null;
     const documentRecord = page === 'knowledge' && id ? await api(`/api/methodology/${id}`) : null;
+    const library = page === 'library' ? await api('/api/library') : null;
+    const librarySelection = library && id ? await api(`/api/library/${id}`) : null;
     if (requestId !== navigation) return;
-    Object.assign(state, { workspace, scope, documents, document: documentRecord });
+    Object.assign(state, { workspace, scope, documents, document: documentRecord, library, librarySelection });
     const selected = scope ? (page === 'project' ? 'projects' : 'discover') : page;
     document.querySelectorAll('[data-nav]').forEach(anchor => {
       if (anchor.dataset.nav === selected) anchor.setAttribute('aria-current', 'page');
@@ -430,7 +437,7 @@ async function render({ focus = false } = {}) {
     });
     document.querySelector('#connection').textContent = workspace.configuredModel ? 'Model connected' : 'Manual workspace';
     main.innerHTML = scope ? scopePage(tab) : ({
-      home, discover, projects, knowledge
+      home, discover, projects, knowledge, library: () => libraryPage(library, librarySelection, workspace)
     }[page] || home)();
     main.querySelectorAll('[data-timeline-start]').forEach(bar => {
       const start = Number(bar.dataset.timelineStart) + 1;
@@ -556,6 +563,25 @@ main.addEventListener('submit', async event => {
       }
       case 'new-artifact':
         await create('artifact', { ...values, url: values.url || undefined }, scope.id);
+        break;
+      case 'library-entry': {
+        const entry = libraryEntryData(values, data);
+        if (form.dataset.id) await update(form.dataset.id, Number(form.dataset.version), entry);
+        else {
+          const saved = await api('/api/library', { method: 'POST', data: entry });
+          location.hash = `#library/${saved.id}`;
+          return;
+        }
+        break;
+      }
+      case 'reference-annotation': {
+        const observation = libraryNoteData(values, data);
+        if (form.dataset.id) await update(form.dataset.id, Number(form.dataset.version), observation);
+        else await api(`/api/library/${state.librarySelection.entry.id}/notes`, { method: 'POST', data: observation });
+        break;
+      }
+      case 'library-attach':
+        await api(`/api/library/${form.dataset.id}/attach`, { method: 'POST', data: values });
         break;
       case 'question-definition': {
         const changes = { title: values.title, body: values.body, question: questionDefinition(values, data) };
@@ -716,6 +742,15 @@ main.addEventListener('click', async event => {
       const details = target.closest('details');
       details.outerHTML = artifact(state.scope.artifacts.find(item => item.id === value));
       main.querySelector(`form[data-id="${value}"]`)?.closest('details')?.setAttribute('open', '');
+    } else if (['save-technique', 'link-starter-technique', 'link-technique'].includes(action)) {
+      const entry = action === 'link-technique' ? { id: value } :
+        await api('/api/library', { method: 'POST', data: { catalogueIndex: Number(value) } });
+      if (action === 'save-technique') location.hash = `#library/${entry.id}`;
+      else {
+        await api(`/api/library/${entry.id}/attach`, { method: 'POST', data: { scopeId: state.scope.record.id } });
+        await render();
+        toast('Technique linked.');
+      }
     } else if (action === 'answer-history') {
       const rows = await api(`/api/records/${value}/history`);
       const output = main.querySelector(`[data-answer-history="${value}"]`);
@@ -861,6 +896,9 @@ main.addEventListener('input', event => {
   if (target.id === 'catalogue-search') {
     state.filter = target.value;
     document.querySelector('#candidate-list').innerHTML = candidateList(state.workspace.candidates);
+  }
+  if (target.id === 'library-search') {
+    main.querySelector('#library-matches').innerHTML = libraryCards(state.library.entries, target.value);
   }
   if (target.name === 'compare') {
     if (target.checked) state.compare.add(target.value);
