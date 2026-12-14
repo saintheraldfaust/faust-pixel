@@ -93,6 +93,8 @@ export function importBackup(store, input) {
         body.screening.evidenceVersions.some(item => !revisions.has(`${item.id}:${item.version}`)))) {
         throw new Error('An editorial review is missing a record revision');
       }
+      const storyIds = body.storyLink ? [body.storyLink.fromId, body.storyLink.toId] : body.runningJoke?.occurrenceIds || [];
+      if (storyIds.some(id => !records.has(id))) throw new Error('Missing linked story beat');
       if (body.media) {
         const asset = parse(mediaSchema, body.media);
         const bytes = blobs.get(asset.hash);

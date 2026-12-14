@@ -2,6 +2,7 @@ import { e, label, badge, optionList, button, link, field, textarea, select, che
 import { contextRecordIds } from './context-records.js';
 import { reviewDetails, screeningPanel } from './editorial.js';
 import { libraryCards, libraryEntryData, libraryNoteData, libraryPage, techniqueSuggestions } from './references.js';
+import { storyChanges, storyFields, storyWorkshop } from './story.js';
 import {
   answerHistory, competitorChanges, competitorFields, discoverQueue, questionAnswer, questionDefinition,
   questionnairePanel, searchQueuePanel
@@ -169,6 +170,7 @@ function scopePage(tabParam) {
         ${button('export-script', 'Export Markdown')}</div>` : ''}
       ${studio ? productionStudio(active, record, artifacts) : ''}
       ${active === 'publication' ? analyticsPanel(artifacts, state.workspace.analyticsMetrics, state.workspace.youtubeAnalytics) : ''}
+      ${['comedy', 'narrative'].includes(active) ? storyWorkshop(active, artifacts, state.workspace) : ''}
       ${techniqueSuggestions(state.scope, studio ? 'production' : defaultOps[active] || 'chat')}
       ${active === 'production' || active === 'experiments' ? `<div class="row">${button('export-csv', active === 'production' ? 'Export shot list' : 'Export experiment records', active)}</div>` : ''}
       ${types.length ? `<section class="card"><h2>${e(tabName)} records</h2>
@@ -276,6 +278,7 @@ function artifact(item) {
       ${field('url', 'Source or file URL', item.url, 'type="url"')}
       ${studioFields(item, state.scope.artifacts)}
       ${competitorFields(item)}
+      ${storyFields(item, state.scope.artifacts, state.workspace)}
       ${select('status', 'Evidence status', optionList(['unverified', 'metadata only', 'accessed', 'established', 'conditional', 'contested', 'preliminary', 'speculative', 'philosophical', 'observed'], item.status))}
       ${['claim', 'relationship', 'answer', 'observation', 'dataset', 'cue', 'shot', 'asset'].includes(item.type) ?
         `<label class="field">Linked records<select multiple name="relatedIds" size="3">${state.scope.artifacts.filter(other => other.id !== item.id).map(other =>
@@ -476,7 +479,8 @@ function artifactChanges(form) {
     relatedIds: form.elements.relatedIds ? data.getAll('relatedIds') : undefined,
     includeInAI: data.has('includeInAI'),
     ...studioChanges(values, form.dataset.type),
-    ...competitorChanges(values, form.dataset.type)
+    ...competitorChanges(values, form.dataset.type),
+    ...storyChanges(values, form.dataset.type)
   };
 }
 
@@ -600,6 +604,22 @@ main.addEventListener('submit', async event => {
       case 'queue-search':
         await api(`/api/search-queue/${scope.id}`, { method: 'POST', data: values });
         break;
+      case 'story-link': {
+        const link = { kind: values.linkKind, fromId: values.fromId, toId: values.toId, active: data.has('active') };
+        const changes = { title: link.kind, body: values.body, storyLink: link };
+        if (form.dataset.id) await update(form.dataset.id, Number(form.dataset.version), changes);
+        else await create('artifact', { type: 'story-link', ...changes }, scope.id);
+        break;
+      }
+      case 'running-joke': {
+        const changes = { title: values.title, body: values.body, runningJoke: {
+          occurrenceIds: data.getAll('occurrenceIds'), escalation: values.escalation,
+          finalPayoff: values.finalPayoff, active: data.has('active')
+        } };
+        if (form.dataset.id) await update(form.dataset.id, Number(form.dataset.version), changes);
+        else await create('artifact', { type: 'running-joke', ...changes }, scope.id);
+        break;
+      }
       case 'screen-decision':
         await api(`/api/screening/${scope.id}`, { method: 'POST', data: {
           ...values, version: scope.version, evidenceIds: data.getAll('evidenceIds')

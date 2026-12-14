@@ -26,6 +26,8 @@ import { outlineKinds, referenceAccess, referenceFormats, techniqueOperations } 
 import { attachLibraryEntry, canUseLibraryEntry, getEntry, getReferenceNotes, referenceShelf, saveLibraryEntry, saveReferenceNote } from './references.js';
 import { techniqueCatalogue } from './techniques.js';
 import { Store } from './store.js';
+import { isStoryNode } from './story-analysis.js';
+import { storyRoles, storyLinkKinds } from './story-schema.js';
 import {
   analyticsMetrics, analyticsSchema, backupLimit, evidenceRelations, sourceTextLimit, uploadLimit
 } from './studio-schema.js';
@@ -41,6 +43,8 @@ const staticFiles = {
   '/inquiry.js': ['inquiry.js', 'text/javascript; charset=utf-8'],
   '/editorial.js': ['editorial.js', 'text/javascript; charset=utf-8'],
   '/references.js': ['references.js', 'text/javascript; charset=utf-8'],
+  '/story.js': ['story.js', 'text/javascript; charset=utf-8'],
+  '/story-analysis.js': ['../src/story-analysis.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8']
 };
 const version = z.number().int().positive();
@@ -95,14 +99,28 @@ async function readJson(req, limit = 2_000_000) {
 const workspaceTypes = ['session', 'candidate', 'project'];
 
 function validateArtifactLinks(store, scopeId, artifact) {
-  const { production, publication, analytics } = artifact;
-  if (!production && !publication && !analytics) return;
+  const { production, publication, analytics, story, storyLink, runningJoke } = artifact;
+  if (!production && !publication && !analytics && !story && !storyLink && !runningJoke &&
+    !['story-link', 'running-joke'].includes(artifact.type)) return;
   const refs = store.artifacts(store.get(scopeId));
   const has = (id, type) => refs.some(record => record.id === id && record.type === type);
   if (production?.sceneId && !has(production.sceneId, 'script')) throw new AppError(400, 'Choose a script scene from this workspace.');
   if (production?.assetId && !has(production.assetId, 'asset')) throw new AppError(400, 'Choose an asset from this workspace.');
   if (publication?.thumbnailId && !has(publication.thumbnailId, 'asset')) throw new AppError(400, 'Choose a thumbnail asset from this workspace.');
   if (analytics && !has(analytics.publicationId, 'publication')) throw new AppError(400, 'Choose a publication from this workspace.');
+  if (story && !isStoryNode(artifact)) throw new AppError(400, 'Beat details belong to comedy or narrative records.');
+  if (story?.scriptId && !has(story.scriptId, 'script')) throw new AppError(400, 'Choose a script section from this workspace.');
+  if (artifact.type === 'story-link' && !storyLink || artifact.type === 'running-joke' && !runningJoke) {
+    throw new AppError(400, 'Add the details for this story record.');
+  }
+  if (storyLink && artifact.type !== 'story-link' || runningJoke && artifact.type !== 'running-joke') {
+    throw new AppError(400, 'Use the matching story record type.');
+  }
+  const nodeIds = new Set(refs.filter(isStoryNode).map(item => item.id));
+  if (storyLink && [storyLink.fromId, storyLink.toId].some(id => !nodeIds.has(id)) ||
+    runningJoke?.occurrenceIds.some(id => !nodeIds.has(id))) {
+    throw new AppError(400, 'Choose comedy or narrative beats from this workspace.');
+  }
 }
 
 function createRecord(store, input) {
@@ -238,7 +256,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         return json(res, {
           pillars, operations: Object.keys(operations), stages, artifactTypes, candidateStates,
           analyticsMetrics, evidenceRelations, answerStates, branchOperators, questionTypes, screeningEvidenceTypes, screeningStatuses,
-          outlineKinds, referenceAccess, referenceFormats, techniqueOperations,
+          outlineKinds, referenceAccess, referenceFormats, techniqueOperations, storyRoles, storyLinkKinds,
           youtubeAnalytics: Boolean(env.YOUTUBE_ANALYTICS_ACCESS_TOKEN),
           configuredModel: provider?.model || null, competitionSearch: Boolean(env.YOUTUBE_API_KEY),
           sessions: store.list('session'),

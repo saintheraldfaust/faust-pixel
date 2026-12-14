@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { screening, screeningDraft } from './editorial-schema.js';
 import { outlineData, referenceData, techniqueData } from './reference-schema.js';
+import { runningJoke, storyBeat, storyLink } from './story-schema.js';
 import {
   competitionReview, questionDefinition, questionDraft, questionnaireResponse, searchDraft, searchTask
 } from './inquiry-schema.js';
@@ -25,8 +26,8 @@ export const operations = {
   competition: 'Compare actual supplied references and assess substantive differentiation. Identify related queries and comparison criteria where only metadata or no coverage is available.',
   relationships: 'Map related mechanisms, competing explanations, analogies and potential independent premises. Explain and label the nature of each relationship.',
   experiment: 'Design an applicable experiment, demonstration or build test. Include hypothesis, variables, baseline, procedure, measures, possible outcomes, interpretation and limits. Label planned results separately from observed data.',
-  comedy: 'Develop comic perspectives grounded in the premise or real observations. Explore visual gags, escalation, timing, callbacks and setup/payoff where useful.',
-  narrative: 'Suggest alternate structures and concrete beats, turning points, reveals and an earned ending. Preserve known events and connect each beat to evidence or planned action.',
+  comedy: 'Develop comic perspectives grounded in the premise or real observations. Use saved setups, payoffs and recurring jokes to examine variation, escalation and visual timing.',
+  narrative: 'Suggest alternate structures and concrete beats, turning points, reveals and an earned ending. Preserve known events. Consider saved beat purposes, links and diagnostics in relation to what the work promises.',
   script: 'Offer reviewable suggestions for the supplied passage or draft. Preserve voice and facts. Provide proposed wording as separate suggestions and identify the passage each would change.',
   production: 'Translate the selected material into shot sequences, cues, visuals, sound, assets and editing choices. Explain what each shot or model communicates and identify needed footage.',
   packaging: 'Propose substantively different title and thumbnail pairs with an accurate audience promise. Explain the tradeoffs and any limits the title must communicate.',
@@ -39,7 +40,8 @@ export const artifactTypes = [
   'note', 'question', 'answer', 'premise', 'source', 'claim', 'experiment', 'observation',
   'dataset', 'competitor', 'relationship', 'reference', 'technique', 'comedy', 'beat',
   'script', 'cue', 'shot', 'asset', 'edit', 'title', 'thumbnail', 'publication',
-  'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review', 'reference-note'
+  'analytics', 'retrospective', 'decision', 'feedback', 'search-task', 'candidate-review', 'reference-note',
+  'story-link', 'running-joke'
 ];
 export const candidateStates = ['captured', 'researching', 'shortlisted', 'needs experiment',
   'needs clarification', 'postponed', 'rejected', 'archived'];
@@ -118,6 +120,7 @@ export const schemas = {
     screening: screening.optional(),
     reference: referenceData.nullish(), technique: techniqueData.nullish(), outline: outlineData.optional(),
     libraryId: identifier.optional(),
+    story: storyBeat.nullish(), storyLink: storyLink.optional(), runningJoke: runningJoke.optional(),
     evidence: z.array(evidenceSchema).max(40).optional(),
     source: z.object({ provider: title, retrievedAt: z.iso.datetime(), access: title }).optional()
   }),

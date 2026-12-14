@@ -534,3 +534,31 @@ test('library references and timestamped observations enter context only when li
   const restored = await other.req(`/api/library/${reference.id}`);
   assert.equal(restored.notes[1].outline.at, 23.5);
 });
+
+test('story workshops preserve links, track joke occurrences and identify reversed beats', async t => {
+  const { create, req, captures } = await setup(t);
+  const project = await create('project', { title: 'Comic narrative', primaryPillar: diary });
+  const other = await create('project', { title: 'Independent narrative', primaryPillar: diary });
+  const setupBeat = await create('artifact', { title: 'Hold the card', type: 'comedy', story: {
+    order: 2, role: 'Setup', purpose: 'Introduce the familiar cue.'
+  } }, project.id);
+  const payoff = await create('artifact', { title: 'Reveal the reverse', type: 'beat', story: {
+    order: 1, role: 'Payoff'
+  } }, project.id);
+  const unrelated = await create('artifact', { title: 'Other scene', type: 'beat' }, other.id);
+  const relation = { fromId: setupBeat.id, toId: payoff.id, kind: 'Setup and payoff' };
+  await req('/api/records', 'POST', { kind: 'artifact', scopeId: project.id, data: {
+    title: 'Invalid link', type: 'story-link', storyLink: { ...relation, toId: unrelated.id }
+  } }, 400);
+  await create('artifact', { title: 'Payoff link', type: 'story-link', storyLink: relation }, project.id);
+  const joke = await create('artifact', { title: 'The reversing card', type: 'running-joke', runningJoke: {
+    occurrenceIds: [setupBeat.id, payoff.id], escalation: 'Change the distance each time.'
+  } }, project.id);
+  await req('/api/ai', 'POST', { scopeId: project.id, operation: 'narrative' });
+  const payload = JSON.parse(captures[0].messages[1].content);
+  assert.match(payload.storyFindings[0].text, /Reveal the reverse is ordered before/);
+  assert.ok(payload.creatorRecords.some(item => item.id === joke.id));
+  await req(`/api/records/${payoff.id}`, 'PATCH', { version: payoff.version, changes: { story: { role: 'Payoff', order: 3 } } });
+  await req('/api/ai', 'POST', { scopeId: project.id, operation: 'comedy' });
+  assert.equal(JSON.parse(captures[1].messages[1].content).storyFindings, undefined);
+});

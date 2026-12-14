@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { contextRecordIds } from './context-records.js';
 import { screeningRecords } from './editorial.js';
 import { canUseLibraryEntry, libraryContext } from './references.js';
+import { inspectStory } from './story-analysis.js';
 import { AppError, operations, pillars } from './domain.js';
 
 export const worksheetId = 'pillar.an-idiot-explains';
@@ -189,6 +190,7 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
   const creatorRecords = contextualRecords.filter(item => !['source', 'competitor', 'reference'].includes(item.type));
   const evidence = contextualRecords.filter(item => !creatorRecords.includes(item));
   const references = libraryContext(store, selected);
+  const storyFindings = ['comedy', 'narrative'].includes(operation) ? inspectStory(selected, { partial: true }) : [];
   const origin = scope.kind === 'project' && scope.candidateId ? store.get(scope.candidateId) : null;
   const catalogue = scope.kind === 'session' ? store.list('candidate', scope.id).slice(0, 24)
     .map(({ id, premise, status, primaryPillar, editorialNote }) => ({ id, premise, status, primaryPillar, editorialNote })) : [];
@@ -220,6 +222,7 @@ export function compilePrompt(store, { scope, primaryPillar, secondaryPillars = 
         request, primaryPillar, secondaryPillars: secondary, workspace: scope, commissionedCandidate: origin,
         creatorRecords, currentCatalogue: catalogue, pastEditorialDecisions: archive, externalEvidence: evidence,
         ...(references.length ? { creativeReferences: references } : {}),
+        ...(storyFindings.length ? { storyFindings } : {}),
         ...(scriptPatch ? { selectedPassage: scriptPatch.original } : {})
       }) }
     ],
