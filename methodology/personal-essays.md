@@ -1,6 +1,6 @@
 # Personal Essays
 
-Original Faust Pixel methodology derived from the master specification's Personal Essays pillar and protocol v1.1 §5D.
+Original sys-revise methodology derived from the master specification's Personal Essays pillar and protocol v1.1 §5D.
 
 ## Discovery
 

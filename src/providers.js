@@ -1,4 +1,5 @@
 import { AppError } from './domain.js';
+import { workspaceSetting } from './workspace-config.js';
 
 const geminiModel = 'gemini-3.5-flash-lite';
 const geminiEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -18,9 +19,9 @@ export function modelProvider(env = process.env, fetcher = fetch) {
 }
 
 function assertContext(messages, env) {
-  const contextTokens = Number(env.FAUST_PIXEL_CONTEXT_TOKENS || 128000);
+  const contextTokens = Number(workspaceSetting(env, 'CONTEXT_TOKENS') || 128000);
   if (!Number.isSafeInteger(contextTokens) || contextTokens < 1) {
-    throw new AppError(422, 'Set FAUST_PIXEL_CONTEXT_TOKENS to a positive whole number.');
+    throw new AppError(422, 'Set SYS_REVISE_CONTEXT_TOKENS to a positive whole number.');
   }
   const estimate = Math.ceil(Buffer.byteLength(JSON.stringify(messages)) / 2) + 4096;
   if (estimate > contextTokens) {
@@ -58,7 +59,7 @@ function geminiProvider(env, fetcher) {
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
   const model = env.GEMINI_MODEL?.trim() || geminiModel;
-  const stream = env.FAUST_PIXEL_STREAM === 'true';
+  const stream = workspaceSetting(env, 'STREAM') === 'true';
   const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
   return {
     kind: 'gemini', label: 'Gemini', model,
@@ -105,7 +106,7 @@ function openAIProvider(env, fetcher) {
   const apiKey = env.OPENAI_API_KEY?.trim();
   if (!model || (!apiKey && !env.OPENAI_BASE_URL)) return null;
   const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const stream = env.FAUST_PIXEL_STREAM === 'true';
+  const stream = workspaceSetting(env, 'STREAM') === 'true';
   return {
     kind: 'openai', label: 'OpenAI-compatible provider', model,
     complete(messages, signal) {

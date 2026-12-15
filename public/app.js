@@ -56,7 +56,7 @@ function sectionTitle(title, text = '') {
 function home() {
   const { projects, sessions } = state.workspace;
   const recent = [...projects, ...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
-  return `${sectionTitle('Faust Pixel')}
+  return `${sectionTitle('sys-revise')}
     <div class="entry-grid">
       <section class="card"><h2>Discover an idea</h2><p>Explore an observation, a creative territory, or start with a blank brief.</p>
         ${link('#discover', 'Open Discover')}</section>

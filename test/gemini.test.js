@@ -10,7 +10,7 @@ import { createApplication } from '../src/server.js';
 const config = { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'mock-gemini-key' };
 
 test('a configured Gemini receives the full deep worksheet and keeps credentials off workspace responses', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'faust-pixel-gemini-'));
+  const directory = await mkdtemp(join(tmpdir(), 'sys-revise-gemini-'));
   const fixture = Array.from({ length: 40 }, (_, i) => {
     const id = String(i + 1).padStart(2, '0');
     return `### ${id}. Test section ${id}\n\nMethodology for adapter test ${id}.\n\n`;
@@ -21,12 +21,12 @@ test('a configured Gemini receives the full deep worksheet and keeps credentials
   });
   const path = join(directory, 'worksheet.md');
   await writeFile(path, original);
-  const env = { ...config, FAUST_PIXEL_WORKSHEET: path };
+  const env = { ...config, SYS_REVISE_WORKSHEET: path };
   const calls = [];
   const provider = modelProvider(env, async (url, init) => {
     calls.push({ url, ...init, payload: JSON.parse(init.body) });
     const body = calls.at(-1).payload;
-    const isCheck = body.contents[0].parts[0].text === 'Check the Faust Pixel model connection.';
+    const isCheck = body.contents[0].parts[0].text === 'Check the sys-revise model connection.';
     return Response.json({
       candidates: [{ finishReason: 'STOP', content: { parts: [
         { text: 'Internal model reasoning.', thought: true },
@@ -82,7 +82,7 @@ test('a configured Gemini receives the full deep worksheet and keeps credentials
 });
 
 test('Gemini streaming joins response parts and keeps the final finish reason and usage', async () => {
-  const provider = modelProvider({ ...config, FAUST_PIXEL_STREAM: 'true', GEMINI_MODEL: 'gemini-example' }, async url => {
+  const provider = modelProvider({ ...config, SYS_REVISE_STREAM: 'true', GEMINI_MODEL: 'gemini-example' }, async url => {
     assert.match(url, /gemini-example:streamGenerateContent\?alt=sse$/);
     const frames = [
       { candidates: [{ content: { parts: [{ text: '{"status":' }] } }] },

@@ -1,6 +1,6 @@
 # Practical Knowledge
 
-Original Faust Pixel methodology derived from the master specification's Practical Knowledge pillar and protocol v1.1 §5E.
+Original sys-revise methodology derived from the master specification's Practical Knowledge pillar and protocol v1.1 §5E.
 
 ## Discovery
 

@@ -24,7 +24,7 @@ const definitions = {
 };
 const tables = Object.keys(definitions);
 const backupSchema = z.object({
-  format: z.enum(['faust-pixel/1', 'faust-pixel/2']),
+  format: z.enum(['sys-revise/2', 'faust-pixel/1', 'faust-pixel/2']),
   tables: z.object(Object.fromEntries(tables.map(name => [name, z.array(definitions[name]).max(100000)]))),
   media: z.array(z.object({
     hash: digest, bytes: z.string().max(Math.ceil(uploadLimit / 3) * 4)
@@ -35,7 +35,7 @@ export function exportBackup(store) {
   const size = store.db.prepare('SELECT sum(length(bytes)) AS size FROM media_blobs').get().size || 0;
   if (size * 4 / 3 > backupLimit) throw new AppError(413, 'This workspace exceeds the JSON backup limit. Use the SQLite backup download.');
   return {
-    format: 'faust-pixel/2',
+    format: 'sys-revise/2',
     tables: Object.fromEntries(tables.map(table => [table, store.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()])),
     media: store.db.prepare('SELECT hash, bytes FROM media_blobs ORDER BY rowid').all()
       .map(({ hash, bytes }) => ({ hash, bytes: Buffer.from(bytes).toString('base64') }))
@@ -135,7 +135,7 @@ export function importBackup(store, input) {
   }
   store.transaction(() => {
     if (store.db.prepare('SELECT 1 FROM records LIMIT 1').get()) {
-      throw new AppError(409, 'Import requires an empty workspace. Start Faust Pixel with a separate data directory to restore this backup.');
+      throw new AppError(409, 'Import requires an empty workspace. Start sys-revise with a separate data directory to restore this backup.');
     }
     store.db.exec('PRAGMA defer_foreign_keys = ON');
     const insertMedia = store.db.prepare('INSERT INTO media_blobs VALUES (?, ?)');

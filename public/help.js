@@ -12,17 +12,17 @@ function geminiSetup(workspace) {
     </div>
     <ol>
       <li>Open Google AI Studio, choose a project, and create a Gemini API key. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio API keys</a></li>
-      <li>Open <code>.env</code> in the Faust Pixel folder. Paste the key on the <code>GEMINI_API_KEY</code> line. Keep the key in that local file.</li>
-      <li>Restart Faust Pixel. In the terminal running it, press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then run <code>npm start</code> from the application folder.</li>
+      <li>Open <code>.env</code> in the sys-revise folder. Paste the key on the <code>GEMINI_API_KEY</code> line. Keep the key in that local file.</li>
+      <li>Restart sys-revise. In the terminal running it, press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then run <code>npm start</code> from the application folder.</li>
       <li>Reload this page and select <strong>Test AI connection</strong>. The check sends a short test message with zero project records. Once it succeeds, open any workspace and use <strong>Creative assistant</strong>.</li>
     </ol>
     <p>The starter configuration uses <code>AI_PROVIDER=gemini</code> and <code>GEMINI_MODEL=gemini-3.5-flash-lite</code>. To select another model available to your Google project, change <code>GEMINI_MODEL</code> and restart the app. <a href="https://aistudio.google.com/docs/models" target="_blank" rel="noreferrer">Gemini model catalogue</a></p>
-    <p>If you installed from a fresh checkout, copy <code>.env.example</code> to <code>.env</code> first. Find install commands and optional provider settings in the README. <a href="https://github.com/saintheraldfaust/faust-pixel#run-locally" target="_blank" rel="noreferrer">Faust Pixel setup</a></p>`;
+    <p>If you installed from a fresh checkout, copy <code>.env.example</code> to <code>.env</code> first. Find install commands and optional provider settings in the README. <a href="https://github.com/saintheraldfaust/sys-revise#run-locally" target="_blank" rel="noreferrer">sys-revise setup</a></p>`;
 }
 
 const sections = [
-  ['overview', 'What Faust Pixel solves', `
-    <p>A video idea can move through a notebook, browser tabs, a draft, a shot list, and an analytics report. Along the way it’s easy to lose the original question, the evidence for a claim, or the reason you changed direction. Faust Pixel keeps those records together so you can decide what deserves to become a video, develop it, and learn from the published work.</p>
+  ['overview', 'What sys-revise solves', `
+    <p>A video idea can move through a notebook, browser tabs, a draft, a shot list, and an analytics report. Along the way it’s easy to lose the original question, the evidence for a claim, or the reason you changed direction. sys-revise keeps those records together so you can decide what deserves to become a video, develop it, and learn from the published work.</p>
     <dl>
       <dt>Discovery session</dt><dd>A place to explore a blank brief, an observation, or a group of related ideas.</dd>
       <dt>Candidate</dt><dd>A specific premise you can research, compare, revise, reject, or commission.</dd>
@@ -138,28 +138,28 @@ const sections = [
       <li>In <a href="#knowledge">Knowledge</a>, open a methodology to inspect its active revision. For <em>An Idiot Explains</em>, the registry shows the worksheet’s actual sections and which actions use them.</li>
       <li>Edit <strong>Active Markdown</strong> and choose <strong>Approve and activate revision</strong> when the change is ready. Open <strong>Revisions</strong> to inspect older Markdown or reactivate a prior version. Existing AI runs retain the revision they received.</li>
       <li>Use <strong>Creative memory</strong> for reusable taste preferences and lessons. Set the relevant pillar or operation where appropriate. Proposed memories wait for your approval. Retire entries that no longer reflect your preferences.</li>
-      <li>Download a JSON backup from <strong>Backup</strong> for records, versions, methodology and media. Restore it into an empty workspace. For a larger workspace, download a SQLite snapshot and follow the restore instructions. <a href="https://github.com/saintheraldfaust/faust-pixel#workspace-backup" target="_blank" rel="noreferrer">Restore a Faust Pixel backup</a></li>
+      <li>Download a JSON backup from <strong>Backup</strong> for records, versions, methodology and media. Restore it into an empty workspace. For a larger workspace, download a SQLite snapshot and follow the restore instructions. <a href="https://github.com/saintheraldfaust/sys-revise#workspace-backup" target="_blank" rel="noreferrer">Restore a sys-revise backup</a></li>
     </ol>`],
   ['troubleshooting', 'Troubleshoot common problems', `
     <dl>
       <dt>The AI button is disabled</dt><dd>Finish <a href="#help/gemini">Gemini setup</a> and restart the app. Check whether AI context is enabled for the project.</dd>
-      <dt>The model rejects a key or reaches a quota</dt><dd>Run the connection check and verify the key, Google project, model access and quota in AI Studio. Restart Faust Pixel after changing <code>.env</code>.</dd>
+      <dt>The model rejects a key or reaches a quota</dt><dd>Run the connection check and verify the key, Google project, model access and quota in AI Studio. Restart sys-revise after changing <code>.env</code>.</dd>
       <dt>A request exceeds the context estimate</dt><dd>Choose fewer records under <strong>Included records</strong>, or use Standard depth. The worksheet sections needed for the operation stay in scope.</dd>
       <dt>A research lead lacks full text</dt><dd>Open the source, add a copy you can access, and link a verified passage to the claim. Use the coverage review to mark which parts of a competing video or reference you actually examined.</dd>
       <dt>A saved proposal is stale</dt><dd>Reopen the underlying candidate, script or review. Request a new proposal after checking what changed. Prior versions remain visible in the relevant history.</dd>
-      <dt>The local page is unavailable</dt><dd>Open a terminal in the Faust Pixel folder and run <code>npm start</code>. Use the local address shown in the terminal.</dd>
+      <dt>The local page is unavailable</dt><dd>Open a terminal in the sys-revise folder and run <code>npm start</code>. Use the local address shown in the terminal.</dd>
     </dl>`]
 ];
 
 export function helpPage(workspace, selected) {
-  return `<div class="hero help-hero"><h1>How to use Faust Pixel</h1>
+  return `<div class="hero help-hero"><h1>How to use sys-revise</h1>
     <p class="intro">A practical guide from the first observation to the lessons you carry into the next video.</p></div>
     <div class="help-layout">
       <nav class="card help-toc" aria-label="Help contents">
         <h2>Contents</h2>
         <ol>${sections.map(([id, title]) => `<li><a href="#help/${id}"${selected === id ? ' aria-current="location"' : ''}>${e(title)}</a></li>`).join('')}</ol>
       </nav>
-      <article class="card help-article" aria-label="Faust Pixel user guide">
+      <article class="card help-article" aria-label="sys-revise user guide">
         ${sections.map(([id, title, content]) => `<section id="help-${id}" aria-labelledby="help-title-${id}">
           <h2 id="help-title-${id}" tabindex="-1">${e(title)}</h2>
           ${typeof content === 'function' ? content(workspace) : content}

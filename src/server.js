@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { createReadStream, mkdirSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { workspaceSetting } from './workspace-config.js';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { backup as sqliteBackup } from 'node:sqlite';
@@ -61,15 +62,15 @@ function json(res, value, status = 200) {
 }
 
 async function downloadDatabase(store, res) {
-  const directory = await mkdtemp(resolve(tmpdir(), 'faust-pixel-backup-'));
-  const file = resolve(directory, 'faust-pixel.sqlite');
+  const directory = await mkdtemp(resolve(tmpdir(), 'sys-revise-backup-'));
+  const file = resolve(directory, 'sys-revise.sqlite');
   try {
     await sqliteBackup(store.db, file);
     const { size } = await stat(file);
     res.writeHead(200, {
       'Content-Type': 'application/vnd.sqlite3',
       'Content-Length': size,
-      'Content-Disposition': 'attachment; filename="faust-pixel.sqlite"'
+      'Content-Disposition': 'attachment; filename="sys-revise.sqlite"'
     });
     await pipeline(createReadStream(file), res);
   } finally {
@@ -225,7 +226,7 @@ function scopeData(store, id) {
 
 function assertLocalOrigin(req) {
   if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || '')) {
-    throw new AppError(403, 'Open Faust Pixel using its local address.');
+    throw new AppError(403, 'Open sys-revise using its local address.');
   }
   if ((req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) ||
     req.headers['sec-fetch-site'] === 'cross-site') {
@@ -233,10 +234,15 @@ function assertLocalOrigin(req) {
   }
 }
 
-export function createApplication({ dataPath, database = 'faust-pixel.sqlite', env = process.env,
+export function createApplication({ dataPath, database, env = process.env,
   provider = modelProvider(env), research = searchPublications, arxiv = fetchArxivText,
   competitorSearch = searchCompetition, youtubeAnalytics = fetchYouTubeAnalytics, sourceRoot = root } = {}) {
-  const directory = resolve(dataPath || env.FAUST_PIXEL_DATA || resolve(root, 'data'));
+  const directory = resolve(dataPath || workspaceSetting(env, 'DATA') || resolve(root, 'data'));
+  if (!database) {
+    const current = resolve(directory, 'sys-revise.sqlite');
+    const legacy = resolve(directory, 'faust-pixel.sqlite');
+    database = !existsSync(current) && existsSync(legacy) ? legacy : current;
+  }
   if (database !== ':memory:') mkdirSync(directory, { recursive: true, mode: 0o700 });
   const store = new Store(database === ':memory:' ? database : resolve(directory, database));
   initializeMethodology(store, sourceRoot, env);
@@ -438,10 +444,10 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
       }
       if (method === 'POST' && path === '/api/ai/check') {
         await readJson(req);
-        if (!provider) throw new AppError(503, 'Add your API key to .env and restart Faust Pixel.');
+        if (!provider) throw new AppError(503, 'Add your API key to .env and restart sys-revise.');
         const completion = await provider.complete([
           { role: 'system', content: 'Reply with the exact JSON object {"status":"ok"}.' },
-          { role: 'user', content: 'Check the Faust Pixel model connection.' }
+          { role: 'user', content: 'Check the sys-revise model connection.' }
         ], cancel.signal);
         let status;
         try {
@@ -493,7 +499,7 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
         if (Buffer.byteLength(payload) > backupLimit) {
           throw new AppError(413, 'This workspace exceeds the JSON backup limit. Use the SQLite backup download.');
         }
-        res.setHeader('Content-Disposition', 'attachment; filename="faust-pixel-backup.json"');
+        res.setHeader('Content-Disposition', 'attachment; filename="sys-revise-backup.json"');
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(payload);
       }
@@ -514,5 +520,5 @@ export function createApplication({ dataPath, database = 'faust-pixel.sqlite', e
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 3000);
   const { server } = createApplication();
-  server.listen(port, '127.0.0.1', () => console.log(`Faust Pixel is open at http://127.0.0.1:${port}`));
+  server.listen(port, '127.0.0.1', () => console.log(`sys-revise is open at http://127.0.0.1:${port}`));
 }

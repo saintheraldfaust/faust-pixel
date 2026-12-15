@@ -25,7 +25,7 @@ async function listen(server) {
 }
 
 async function setup(t, { missing = false, providerError = false, contextTokens, arxiv, youtubeAnalytics, research, competitorSearch } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'faust-pixel-test-'));
+  const directory = await mkdtemp(join(tmpdir(), 'sys-revise-test-'));
   const bundled = new URL('../An idiot explains worksheet.md', import.meta.url);
   const original = await readFile(bundled, 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -82,11 +82,11 @@ async function setup(t, { missing = false, providerError = false, contextTokens,
     dataPath: directory,
     arxiv, youtubeAnalytics, research, competitorSearch,
     env: {
-      FAUST_PIXEL_WORKSHEET: worksheet,
+      SYS_REVISE_WORKSHEET: worksheet,
       OPENAI_BASE_URL: providerURL,
       OPENAI_MODEL: 'test-model',
       ...(youtubeAnalytics ? { YOUTUBE_ANALYTICS_ACCESS_TOKEN: 'mock-readonly-test-token' } : {}),
-      FAUST_PIXEL_CONTEXT_TOKENS: contextTokens
+      SYS_REVISE_CONTEXT_TOKENS: contextTokens
     }
   });
   const base = await listen(server);
@@ -352,11 +352,12 @@ test('script revisions, proposal review and backup restoration preserve creator 
   await first.req(`/api/review/${proposal}`, 'POST', { status: 'accepted', body: 'An approved fragment', reason: 'Specific and filmable' });
   await first.req(`/api/review/${proposal}`, 'POST', { status: 'rejected' }, 409);
   const backup = await first.req('/api/backup');
+  assert.equal(backup.format, 'sys-revise/2');
   const second = await setup(t);
   const corrupted = structuredClone(backup);
   corrupted.tables.document_revisions[0].content += '\nUnexpected content';
   await second.req('/api/backup', 'POST', corrupted, 400);
-  await second.req('/api/backup', 'POST', backup);
+  await second.req('/api/backup', 'POST', { ...backup, format: 'faust-pixel/2' });
   const restoredProject = await second.req(`/api/scope/${project.id}`);
   assert.equal(restoredProject.artifacts.find(item => item.id === script.id).body, 'First draft');
   assert.ok(restoredProject.artifacts.some(item => item.body === 'An approved fragment'));

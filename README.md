@@ -1,6 +1,6 @@
-# Faust Pixel
+# sys-revise
 
-Faust Pixel is a local editorial workspace for discovering, researching, and developing video ideas from premise to publication.
+sys-revise is a local editorial workspace for discovering, researching, and developing video ideas from premise to publication.
 
 Discover starts with an empty brief, observation, interest, or constraint. Projects starts with an existing idea or draft. Commissioning a candidate links the resulting project to the original discovery records, including its evidence, experiments, feedback, and AI run history.
 
@@ -14,11 +14,11 @@ cp -n .env.example .env
 npm start
 ```
 
-Open [the local workspace](http://127.0.0.1:3000). The server binds to loopback. It stores projects, revisions, source references and run history in SQLite under `data/`. Set `FAUST_PIXEL_DATA` to use another directory.
+Open [the local workspace](http://127.0.0.1:3000). The server binds to loopback. It stores projects, revisions, source references and run history in SQLite under `data/`. Set `SYS_REVISE_DATA` to use another directory.
 
-The starter configuration selects Gemini. Set `GEMINI_API_KEY` in `.env`, restart Faust Pixel, and use **Help → Connect Gemini → Test AI connection**. The default model is `gemini-3.5-flash-lite`. To change it, edit `GEMINI_MODEL`. [Create a Gemini API key](https://aistudio.google.com/apikey), [Gemini model catalogue](https://aistudio.google.com/docs/models).
+The starter configuration selects Gemini. Set `GEMINI_API_KEY` in `.env`, restart sys-revise, and use **Help → Connect Gemini → Test AI connection**. The default model is `gemini-3.5-flash-lite`. To change it, edit `GEMINI_MODEL`. [Create a Gemini API key](https://aistudio.google.com/apikey), [Gemini model catalogue](https://aistudio.google.com/docs/models).
 
-For OpenAI or another Chat Completions-compatible endpoint, set `AI_PROVIDER=openai`, `OPENAI_MODEL`, and the applicable `OPENAI_API_KEY` or `OPENAI_BASE_URL`. Use `FAUST_PIXEL_CONTEXT_TOKENS` to adjust the app's context budget and `FAUST_PIXEL_STREAM=true` for streamed model responses. The app validates the complete response before saving proposals. Search uses separate providers. Crossref and YouTube return metadata leads for review. YouTube search requires `YOUTUBE_API_KEY`. [Gemini generation API](https://aistudio.google.com/api-reference/generate-content), [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat), [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), [YouTube search API](https://developers.google.com/youtube/v3/docs/search/list).
+For OpenAI or another Chat Completions-compatible endpoint, set `AI_PROVIDER=openai`, `OPENAI_MODEL`, and the applicable `OPENAI_API_KEY` or `OPENAI_BASE_URL`. Use `SYS_REVISE_CONTEXT_TOKENS` to adjust the app's context budget and `SYS_REVISE_STREAM=true` for streamed model responses. The app validates the complete response before saving proposals. Search uses separate providers. Crossref and YouTube return metadata leads for review. YouTube search requires `YOUTUBE_API_KEY`. [Gemini generation API](https://aistudio.google.com/api-reference/generate-content), [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat), [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), [YouTube search API](https://developers.google.com/youtube/v3/docs/search/list).
 
 The [in-app Help guide](http://127.0.0.1:3000/#help) explains the editorial workflow, where to start, how to use each tool, and how to manage revisions, credentials, and backups.
 
@@ -26,9 +26,9 @@ Manual capture, writing, revision recovery, project development and export are a
 
 ## Editorial knowledge
 
-Faust Pixel registers the original `an idiot explains worksheet.md` as `pillar.an-idiot-explains`. Put the supplied file in the application folder or set `FAUST_PIXEL_WORKSHEET` to its path. The app also recognizes the capitalized filename in Herald's workspace. On first import it checks the 40 numbered sections and initial activation directive, records the source path, and stores the exact UTF-8 contents and SHA-256 digest. Knowledge shows the active hash, section index, operation routing and revision history. Approving an edit creates a new version. Activating an earlier revision restores it for future runs.
+sys-revise registers the original `an idiot explains worksheet.md` as `pillar.an-idiot-explains`. Put the supplied file in the application folder or set `SYS_REVISE_WORKSHEET` to its path. The app also recognizes the capitalized filename in Herald's workspace. On first import it checks the 40 numbered sections and initial activation directive, records the source path, and stores the exact UTF-8 contents and SHA-256 digest. Knowledge shows the active hash, section index, operation routing and revision history. Approving an edit creates a new version. Activating an earlier revision restores it for future runs.
 
-Set `FAUST_PIXEL_PROTOCOL` to use a local copy of the v1.1 supplementary protocol. The compiler extracts its creative runtime sections 2, 3, 4, 6 and 7. It also loads the creator profile, shared editorial practice and applicable pillar methodologies. The public repository includes the four separately authored pillar methodologies and shared runtime guidance. The creator's worksheet, specifications, workspace data and credentials are local inputs.
+Set `SYS_REVISE_PROTOCOL` to use a local copy of the v1.1 supplementary protocol. The compiler extracts its creative runtime sections 2, 3, 4, 6 and 7. It also loads the creator profile, shared editorial practice and applicable pillar methodologies. The public repository includes the four separately authored pillar methodologies and shared runtime guidance. The creator's worksheet, specifications, workspace data and credentials are local inputs.
 
 The compiler in [src/methodology.js](src/methodology.js) uses the worksheet's actual sections. Discovery and screening use observation-first methods, curiosity structures and editorial evaluation. Research and experiments use the source, claim and experimental procedures. Comedy, narrative, production and packaging apply their own routes. Deep discovery and research send the full worksheet. Secondary pillars use operation-specific sections. For an open session with several pillars, each pillar receives a separate model request. AI run history records document hashes, section IDs and record IDs.
 
@@ -66,9 +66,9 @@ In **Retrospective**, select a publication and attach its dated analytics snapsh
 
 ## Workspace backup
 
-Knowledge exports a JSON backup with records, revisions, methodology and media, up to 128 MiB. Restore the JSON in an empty workspace. Use **Download SQLite snapshot** for larger workspaces. To open a SQLite snapshot, place it in a new directory as `faust-pixel.sqlite` and start the app with `FAUST_PIXEL_DATA` set to that directory. Backups can contain unpublished scripts and media.
+Knowledge exports a JSON backup with records, revisions, methodology and media, up to 128 MiB. Restore the JSON in an empty workspace. Use **Download SQLite snapshot** for larger workspaces. To open a SQLite snapshot, place it in a new directory as `sys-revise.sqlite` and start the app with `SYS_REVISE_DATA` set to that directory. Backups can contain unpublished scripts and media.
 
-Faust Pixel supports one local user. GitHub repository visibility applies to the application source. Fully automatic article and competitor verification, scheduled analytics sync, and direct video editing are outside the current workflow.
+sys-revise supports one local user. GitHub repository visibility applies to the application source. Fully automatic article and competitor verification, scheduled analytics sync, and direct video editing are outside the current workflow.
 
 ## Verify
 

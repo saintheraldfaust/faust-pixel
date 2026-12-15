@@ -1,6 +1,6 @@
 # Experimental Projects
 
-Original Faust Pixel methodology derived from the master specification's Experimental Projects pillar and protocol v1.1 §5B.
+Original sys-revise methodology derived from the master specification's Experimental Projects pillar and protocol v1.1 §5B.
 
 ## Discovery
 

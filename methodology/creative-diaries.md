@@ -1,6 +1,6 @@
 # Creative Diaries
 
-Original Faust Pixel methodology derived from the master specification's Creative Diaries pillar and protocol v1.1 §5C.
+Original sys-revise methodology derived from the master specification's Creative Diaries pillar and protocol v1.1 §5C.
 
 ## Discovery
 

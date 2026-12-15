@@ -55,7 +55,7 @@ export const techniqueCatalogue = [
   },
   {
     title: 'Give the viewer time to make a prediction', operations: ['experiment', 'script', 'production'],
-    credit: 'Faust Pixel · Editorial practice',
+    credit: 'sys-revise · Editorial practice',
     body: 'Let the viewer commit to an expectation before revealing a result, when the setup and question are legible.',
     exercise: 'Record the same reveal with immediate narration and with a quiet beat. Test which interval gives a viewer time to form a prediction.'
   }
